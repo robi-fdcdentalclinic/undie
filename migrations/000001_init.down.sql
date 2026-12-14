@@ -1,0 +1,17 @@
+DROP TABLE IF EXISTS webhook_deliveries;
+DROP TABLE IF EXISTS webhooks;
+DROP TABLE IF EXISTS issue_comments;
+DROP TABLE IF EXISTS issues;
+DROP TABLE IF EXISTS measures;
+DROP TABLE IF EXISTS components;
+DROP TABLE IF EXISTS ce_tasks;
+DROP TABLE IF EXISTS analyses;
+DROP TABLE IF EXISTS project_branches;
+DROP TABLE IF EXISTS projects;
+DROP TABLE IF EXISTS profile_rules;
+DROP TABLE IF EXISTS rules;
+DROP TABLE IF EXISTS quality_profiles;
+DROP TABLE IF EXISTS quality_gate_conditions;
+DROP TABLE IF EXISTS quality_gates;
+DROP TABLE IF EXISTS user_tokens;
+DROP TABLE IF EXISTS users;

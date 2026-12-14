@@ -1,0 +1,196 @@
+name: 'Undie Scanner'
+description: 'Submit SARIF reports, coverage profiles, and source snapshots to Undie and enforce Quality Gates.'
+branding:
+  icon: 'shield'
+  color: 'green'
+
+inputs:
+  server:
+    description: 'Undie server base URL (falls back to UNDIE_HOST_URL env var)'
+    required: false
+    default: ''
+  token:
+    description: 'Undie API token sqt_... (falls back to UNDIE_TOKEN env var)'
+    required: false
+    default: ''
+  project:
+    description: 'Project key (auto-derived from GITHUB_REPOSITORY or UNDIE_PROJECT when omitted)'
+    required: false
+    default: ''
+  name:
+    description: 'Project display name'
+    required: false
+    default: ''
+  branch:
+    description: 'Branch name (auto-detected from GitHub ref/PR head when omitted)'
+    required: false
+    default: ''
+  revision:
+    description: 'Git commit SHA (defaults to GITHUB_SHA)'
+    required: false
+    default: ''
+  pr:
+    description: 'Pull request number (auto-detected on pull_request events)'
+    required: false
+    default: ''
+  pr-target:
+    description: 'Pull request target branch (defaults to GITHUB_BASE_REF)'
+    required: false
+    default: ''
+  sources:
+    description: 'Root directory to collect source files from'
+    required: false
+    default: '.'
+  sarif:
+    description: 'Comma-separated paths to SARIF 2.1.0 report files'
+    required: false
+    default: ''
+  issues:
+    description: 'Path to generic ReportIssue JSON array file'
+    required: false
+    default: ''
+  coverprofile:
+    description: 'Path to Go coverage profile (go test -coverprofile)'
+    required: false
+    default: ''
+  module:
+    description: 'Optional Go module prefix to strip from coverprofile paths'
+    required: false
+    default: ''
+  lcov:
+    description: 'Path to LCOV coverage report (lcov.info)'
+    required: false
+    default: ''
+  cobertura:
+    description: 'Path to Cobertura XML coverage report'
+    required: false
+    default: ''
+  coverage:
+    description: 'Optional overall coverage percentage override (0-100)'
+    required: false
+    default: ''
+  duplication:
+    description: 'Optional duplicated lines density percentage override (0-100)'
+    required: false
+    default: ''
+  blame:
+    description: 'Collect git blame authors for lines when inside a git repo'
+    required: false
+    default: 'true'
+  wait:
+    description: 'Wait for Compute Engine task completion'
+    required: false
+    default: 'true'
+  fail-on-gate:
+    description: 'Exit non-zero when Quality Gate returns ERROR'
+    required: false
+    default: 'true'
+  annotations:
+    description: 'Emit GitHub Actions workflow annotations for findings and gate failures'
+    required: false
+    default: 'true'
+  scanner-bin:
+    description: 'Optional path to a prebuilt undie-scanner binary'
+    required: false
+    default: ''
+
+outputs:
+  quality_gate_status:
+    description: 'Quality Gate result (OK, ERROR, NONE, or PENDING when wait=false)'
+    value: ${{ steps.scan.outputs.quality_gate_status }}
+  task_id:
+    description: 'Compute Engine task UUID'
+    value: ${{ steps.scan.outputs.task_id }}
+  project_url:
+    description: 'URL to the project in Undie'
+    value: ${{ steps.scan.outputs.project_url }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Resolve scanner binary
+      id: locate
+      shell: bash
+      env:
+        INPUT_SCANNER_BIN: ${{ inputs.scanner-bin }}
+      run: |
+        if [[ -n "$INPUT_SCANNER_BIN" && -x "$INPUT_SCANNER_BIN" ]]; then
+          echo "bin=$INPUT_SCANNER_BIN" >> "$GITHUB_OUTPUT"
+          echo "need_build=false" >> "$GITHUB_OUTPUT"
+          echo "need_go=false" >> "$GITHUB_OUTPUT"
+        elif command -v undie-scanner >/dev/null 2>&1; then
+          echo "bin=$(command -v undie-scanner)" >> "$GITHUB_OUTPUT"
+          echo "need_build=false" >> "$GITHUB_OUTPUT"
+          echo "need_go=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "bin=${RUNNER_TEMP}/undie-scanner" >> "$GITHUB_OUTPUT"
+          echo "need_build=true" >> "$GITHUB_OUTPUT"
+          if command -v go >/dev/null 2>&1; then
+            echo "need_go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "need_go=true" >> "$GITHUB_OUTPUT"
+          fi
+        fi
+
+    - name: Set up Go toolchain
+      if: steps.locate.outputs.need_go == 'true'
+      uses: actions/setup-go@v5
+      with:
+        go-version-file: ${{ github.action_path }}/backend/go.mod
+
+    - name: Build undie-scanner
+      if: steps.locate.outputs.need_build == 'true'
+      shell: bash
+      run: |
+        go build -C "${{ github.action_path }}/backend" -o "${{ steps.locate.outputs.bin }}" ./cmd/scanner
+
+    - name: Run undie-scanner
+      id: scan
+      shell: bash
+      env:
+        INPUT_SERVER: ${{ inputs.server }}
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_PROJECT: ${{ inputs.project }}
+        INPUT_NAME: ${{ inputs.name }}
+        INPUT_BRANCH: ${{ inputs.branch }}
+        INPUT_REVISION: ${{ inputs.revision }}
+        INPUT_PR: ${{ inputs.pr }}
+        INPUT_PR_TARGET: ${{ inputs.pr-target }}
+        INPUT_SOURCES: ${{ inputs.sources }}
+        INPUT_SARIF: ${{ inputs.sarif }}
+        INPUT_ISSUES: ${{ inputs.issues }}
+        INPUT_COVERPROFILE: ${{ inputs.coverprofile }}
+        INPUT_MODULE: ${{ inputs.module }}
+        INPUT_LCOV: ${{ inputs.lcov }}
+        INPUT_COBERTURA: ${{ inputs.cobertura }}
+        INPUT_COVERAGE: ${{ inputs.coverage }}
+        INPUT_DUPLICATION: ${{ inputs.duplication }}
+        INPUT_BLAME: ${{ inputs.blame }}
+        INPUT_WAIT: ${{ inputs.wait }}
+        INPUT_FAIL_ON_GATE: ${{ inputs.fail-on-gate }}
+        INPUT_ANNOTATIONS: ${{ inputs.annotations }}
+      run: |
+        args=()
+        [[ -n "$INPUT_SERVER" ]] && args+=(-server "$INPUT_SERVER")
+        [[ -n "$INPUT_TOKEN" ]] && args+=(-token "$INPUT_TOKEN")
+        [[ -n "$INPUT_PROJECT" ]] && args+=(-project "$INPUT_PROJECT")
+        [[ -n "$INPUT_NAME" ]] && args+=(-name "$INPUT_NAME")
+        [[ -n "$INPUT_BRANCH" ]] && args+=(-branch "$INPUT_BRANCH")
+        [[ -n "$INPUT_REVISION" ]] && args+=(-revision "$INPUT_REVISION")
+        [[ -n "$INPUT_PR" ]] && args+=(-pr "$INPUT_PR")
+        [[ -n "$INPUT_PR_TARGET" ]] && args+=(-pr-target "$INPUT_PR_TARGET")
+        [[ -n "$INPUT_SOURCES" ]] && args+=(-sources "$INPUT_SOURCES")
+        [[ -n "$INPUT_SARIF" ]] && args+=(-sarif "$INPUT_SARIF")
+        [[ -n "$INPUT_ISSUES" ]] && args+=(-issues "$INPUT_ISSUES")
+        [[ -n "$INPUT_COVERPROFILE" ]] && args+=(-coverprofile "$INPUT_COVERPROFILE")
+        [[ -n "$INPUT_MODULE" ]] && args+=(-module "$INPUT_MODULE")
+        [[ -n "$INPUT_LCOV" ]] && args+=(-lcov "$INPUT_LCOV")
+        [[ -n "$INPUT_COBERTURA" ]] && args+=(-cobertura "$INPUT_COBERTURA")
+        [[ -n "$INPUT_COVERAGE" ]] && args+=(-coverage "$INPUT_COVERAGE")
+        [[ -n "$INPUT_DUPLICATION" ]] && args+=(-duplication "$INPUT_DUPLICATION")
+        args+=("-blame=${INPUT_BLAME:-true}")
+        args+=("-wait=${INPUT_WAIT:-true}")
+        args+=("-fail-on-gate=${INPUT_FAIL_ON_GATE:-true}")
+        args+=("-annotations=${INPUT_ANNOTATIONS:-true}")
+
+        exec "${{ steps.locate.outputs.bin }}" "${args[@]}"

@@ -1,0 +1,243 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/gowok/gowok/web"
+	"github.com/undie/undie/internal/domain"
+	"github.com/undie/undie/internal/store"
+)
+
+func (s *Server) handleListProjects(ctx *web.Ctx) error {
+	projects, err := s.store.ListProjectsForUser(ctx, currentUser(ctx), ctx.Req().Query("q"), ctx.Req().Query("qualityGateStatus"))
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	ctx.Res().JSON(map[string]any{"projects": projects})
+	return nil
+}
+
+func (s *Server) handleProjectOverview(ctx *web.Ctx) error {
+	key := strings.TrimSpace(ctx.Req().Query("project"))
+	branchName := strings.TrimSpace(ctx.Req().Query("branch"))
+	if key == "" {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "project query parameter is required"})
+		return nil
+	}
+	if !s.checkProjectAccess(ctx, key, "browse") {
+		return nil
+	}
+
+	proj, err := s.store.GetProjectByKey(ctx, key)
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	branches, err := s.store.ListProjectBranches(ctx, key)
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	branch, err := s.store.GetBranch(ctx, key, branchName)
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	analyses, err := s.store.ListProjectAnalyses(ctx, key, branch.Name)
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+
+	measures := map[string]float64{}
+	var latestAnalysis *domain.Analysis
+	if len(analyses) > 0 {
+		latestAnalysis = &analyses[0]
+		if m, err := s.store.GetAnalysisProjectMeasures(ctx, latestAnalysis.ID); err == nil {
+			measures = m
+		}
+	}
+
+	ctx.Res().JSON(map[string]any{
+		"project":        proj,
+		"branch":         branch,
+		"branches":       branches,
+		"measures":       measures,
+		"latestAnalysis": latestAnalysis,
+		"analyses":       analyses,
+	})
+	return nil
+}
+
+func (s *Server) handleCreateProject(ctx *web.Ctx) error {
+	var req struct {
+		Key           string `json:"key" mod:"trim" validate:"required"`
+		Name          string `json:"name" mod:"trim"`
+		Description   string `json:"description" mod:"trim"`
+		Visibility    string `json:"visibility" mod:"trim"`
+		DefaultBranch string `json:"defaultBranch" mod:"trim"`
+	}
+	if !validateJSON(ctx, &req) {
+		return nil
+	}
+	name := req.Name
+	if name == "" {
+		name = req.Key
+	}
+
+	proj, err := s.store.CreateProject(ctx, req.Key, name, req.Description, req.Visibility, req.DefaultBranch)
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	if u := currentUser(ctx); u != nil {
+		_ = s.store.AddProjectPermission(ctx, proj.Key, u.Login, "admin")
+		s.store.RecordAudit(ctx, u.Login, "project.create", "project", proj.Key, nil)
+	}
+	ctx.Res().Status(http.StatusCreated).JSON(map[string]any{"project": proj})
+	return nil
+}
+
+func (s *Server) handleDeleteProject(ctx *web.Ctx) error {
+	var req struct {
+		Project string `json:"project" mod:"trim" validate:"required"`
+	}
+	if !validateJSON(ctx, &req) {
+		return nil
+	}
+	if err := s.store.DeleteProject(ctx, req.Project); err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	if u := currentUser(ctx); u != nil {
+		s.store.RecordAudit(ctx, u.Login, "project.delete", "project", req.Project, nil)
+	}
+	ctx.Res().JSON(map[string]any{"deleted": true})
+	return nil
+}
+
+func (s *Server) handleSetNewCodePeriod(ctx *web.Ctx) error {
+	var req struct {
+		Project string `json:"project" mod:"trim" validate:"required"`
+		Type    string `json:"type" mod:"trim" validate:"required"`
+		Value   string `json:"value" mod:"trim"`
+	}
+	if !validateJSON(ctx, &req) {
+		return nil
+	}
+	pType := strings.ToUpper(req.Type)
+	if pType != "PREVIOUS_VERSION" && pType != "NUMBER_OF_DAYS" && pType != "REFERENCE_BRANCH" {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "invalid new code period type"})
+		return nil
+	}
+	if !s.checkProjectAccess(ctx, req.Project, "admin") {
+		return nil
+	}
+	if err := s.store.SetProjectNewCodePeriod(ctx, req.Project, pType, req.Value); err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	ctx.Res().JSON(map[string]any{"updated": true})
+	return nil
+}
+
+func (s *Server) handleListBranches(ctx *web.Ctx) error {
+	key := strings.TrimSpace(ctx.Req().Query("project"))
+	if key == "" {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "project is required"})
+		return nil
+	}
+	if !s.checkProjectAccess(ctx, key, "browse") {
+		return nil
+	}
+	branches, err := s.store.ListProjectBranches(ctx, key)
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	ctx.Res().JSON(map[string]any{"branches": branches})
+	return nil
+}
+
+func (s *Server) handleComponentTree(ctx *web.Ctx) error {
+	key := strings.TrimSpace(ctx.Req().Query("project"))
+	branch := strings.TrimSpace(ctx.Req().Query("branch"))
+	q := strings.TrimSpace(ctx.Req().Query("q"))
+	if key == "" {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "project is required"})
+		return nil
+	}
+	if !s.checkProjectAccess(ctx, key, "browse") {
+		return nil
+	}
+	items, err := s.store.GetComponentTree(ctx, key, branch, q)
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	ctx.Res().JSON(map[string]any{"components": items})
+	return nil
+}
+
+func (s *Server) handleSourceShow(ctx *web.Ctx) error {
+	key := strings.TrimSpace(ctx.Req().Query("project"))
+	branch := strings.TrimSpace(ctx.Req().Query("branch"))
+	file := strings.TrimSpace(ctx.Req().Query("file"))
+	if key == "" || file == "" {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "project and file are required"})
+		return nil
+	}
+	if !s.checkProjectAccess(ctx, key, "browse") {
+		return nil
+	}
+	comp, lines, err := s.store.GetComponentSource(ctx, key, branch, file)
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	issues, _, err := s.store.SearchIssues(ctx, store.IssueFilter{
+		ProjectKey: key,
+		Branch:     branch,
+		FilePath:   comp.Path,
+		Limit:      200,
+	})
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	ctx.Res().JSON(map[string]any{
+		"component": comp,
+		"lines":     lines,
+		"issues":    issues,
+	})
+	return nil
+}
+
+func (s *Server) handleMeasuresComponent(ctx *web.Ctx) error {
+	key := strings.TrimSpace(ctx.Req().Query("project"))
+	branch := strings.TrimSpace(ctx.Req().Query("branch"))
+	if !s.checkProjectAccess(ctx, key, "browse") {
+		return nil
+	}
+	b, err := s.store.GetBranch(ctx, key, branch)
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	measures := map[string]float64{}
+	if b.LastAnalysisID != nil && *b.LastAnalysisID != "" {
+		measures, err = s.store.GetAnalysisProjectMeasures(ctx, *b.LastAnalysisID)
+		if err != nil {
+			return writeDomainErr(ctx, err)
+		}
+	}
+	ctx.Res().JSON(map[string]any{
+		"project":  key,
+		"branch":   b.Name,
+		"measures": measures,
+	})
+	return nil
+}
+
+func (s *Server) handleMeasuresHistory(ctx *web.Ctx) error {
+	key := strings.TrimSpace(ctx.Req().Query("project"))
+	branch := strings.TrimSpace(ctx.Req().Query("branch"))
+	if !s.checkProjectAccess(ctx, key, "browse") {
+		return nil
+	}
+	history, err := s.store.GetMeasureHistory(ctx, key, branch)
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	ctx.Res().JSON(map[string]any{"history": history})
+	return nil
+}

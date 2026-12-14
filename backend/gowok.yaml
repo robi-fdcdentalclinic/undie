@@ -1,0 +1,32 @@
+web:
+  enabled: true
+  host: ":9000"
+  log:
+    enabled: true
+  cors:
+    enabled: true
+    allow_origins: "http://localhost:5173"
+    allow_methods: "GET,POST,PUT,PATCH,DELETE,OPTIONS"
+    allow_headers: "Authorization,Content-Type,X-Auth-Token"
+  request_id:
+    enabled: true
+    header: X-Request-ID
+  body_limit:
+    enabled: true
+    limit: 33554432
+  timeout:
+    enabled: true
+    duration: 60s
+
+sql:
+  default:
+    driver: postgres
+    dsn: "postgres://undie:undie_dev_password@localhost:5433/undie?sslmode=disable"
+    enabled: false
+
+security:
+  secret: "undie-dev-auth-secret-change-in-production"
+
+others:
+  ce_workers: 2
+  default_admin_password: "admin"

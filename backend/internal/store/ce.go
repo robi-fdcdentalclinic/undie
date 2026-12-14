@@ -1,0 +1,122 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/undie/undie/internal/domain"
+)
+
+func (s *Store) EnqueueCETask(ctx context.Context, projectID, branchName, taskType string, payload json.RawMessage) (*domain.CETask, error) {
+	if branchName == "" {
+		branchName = "main"
+	}
+	if taskType == "" {
+		taskType = "REPORT"
+	}
+	var t domain.CETask
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO ce_tasks (project_id, branch_name, task_type, status, payload)
+		VALUES ($1::uuid, $2, $3, 'PENDING', $4)
+		RETURNING id::text, project_id::text, branch_name, task_type, status, payload, analysis_id::text, error_message, submitted_at, started_at, finished_at
+	`, projectID, branchName, taskType, payload).Scan(
+		&t.ID, &t.ProjectID, &t.BranchName, &t.TaskType, &t.Status, &t.Payload, &t.AnalysisID, &t.ErrorMessage, &t.SubmittedAt, &t.StartedAt, &t.FinishedAt,
+	)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &t, nil
+}
+
+// ClaimNextCETask atomically claims the oldest PENDING task using FOR UPDATE SKIP LOCKED.
+func (s *Store) ClaimNextCETask(ctx context.Context) (*domain.CETask, error) {
+	var t domain.CETask
+	err := s.pool.QueryRow(ctx, `
+		UPDATE ce_tasks
+		SET status = 'IN_PROGRESS', started_at = NOW()
+		WHERE id = (
+			SELECT id FROM ce_tasks
+			WHERE status = 'PENDING'
+			ORDER BY submitted_at ASC
+			FOR UPDATE SKIP LOCKED
+			LIMIT 1
+		)
+		RETURNING id::text, project_id::text, branch_name, task_type, status, payload, analysis_id::text, error_message, submitted_at, started_at, finished_at
+	`).Scan(
+		&t.ID, &t.ProjectID, &t.BranchName, &t.TaskType, &t.Status, &t.Payload, &t.AnalysisID, &t.ErrorMessage, &t.SubmittedAt, &t.StartedAt, &t.FinishedAt,
+	)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &t, nil
+}
+
+func (s *Store) MarkCETaskSuccess(ctx context.Context, taskID, analysisID string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE ce_tasks
+		SET status = 'SUCCESS', analysis_id = $2::uuid, finished_at = NOW()
+		WHERE id = $1::uuid
+	`, taskID, analysisID)
+	return mapErr(err)
+}
+
+func (s *Store) MarkCETaskFailed(ctx context.Context, taskID, errMsg string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE ce_tasks
+		SET status = 'FAILED', error_message = $2, finished_at = NOW()
+		WHERE id = $1::uuid
+	`, taskID, errMsg)
+	return mapErr(err)
+}
+
+func (s *Store) GetCETask(ctx context.Context, id string) (*domain.CETask, error) {
+	var t domain.CETask
+	err := s.pool.QueryRow(ctx, `
+		SELECT c.id::text, c.project_id::text, p.key, p.name, c.branch_name, c.task_type, c.status,
+		       c.analysis_id::text, c.error_message, c.submitted_at, c.started_at, c.finished_at
+		FROM ce_tasks c
+		JOIN projects p ON p.id = c.project_id
+		WHERE c.id = $1::uuid
+	`, id).Scan(
+		&t.ID, &t.ProjectID, &t.ProjectKey, &t.ProjectName, &t.BranchName, &t.TaskType, &t.Status,
+		&t.AnalysisID, &t.ErrorMessage, &t.SubmittedAt, &t.StartedAt, &t.FinishedAt,
+	)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &t, nil
+}
+
+func (s *Store) ListCEActivity(ctx context.Context, projectKey, status string) ([]domain.CETask, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT c.id::text, c.project_id::text, p.key, p.name, c.branch_name, c.task_type, c.status,
+		       c.analysis_id::text, c.error_message, c.submitted_at, c.started_at, c.finished_at
+		FROM ce_tasks c
+		JOIN projects p ON p.id = c.project_id
+		WHERE ($1 = '' OR p.key = $1)
+		  AND ($2 = '' OR c.status = $2)
+		ORDER BY c.submitted_at DESC
+		LIMIT 100
+	`, projectKey, status)
+	if err != nil {
+		return nil, fmt.Errorf("listing ce activity: %w", err)
+	}
+	defer rows.Close()
+
+	list := make([]domain.CETask, 0)
+	for rows.Next() {
+		var t domain.CETask
+		if err := rows.Scan(
+			&t.ID, &t.ProjectID, &t.ProjectKey, &t.ProjectName, &t.BranchName, &t.TaskType, &t.Status,
+			&t.AnalysisID, &t.ErrorMessage, &t.SubmittedAt, &t.StartedAt, &t.FinishedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scanning ce task: %w", err)
+		}
+		list = append(list, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating ce tasks: %w", err)
+	}
+	return list, nil
+}

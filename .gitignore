@@ -1,0 +1,10 @@
+.env
+bin/
+.pnpm-store/
+frontend/node_modules/
+frontend/dist/
+backend/internal/ui/dist/
+backend/tmp/
+build-errors.log
+.agents/
+skills-lock.json

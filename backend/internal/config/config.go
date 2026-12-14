@@ -1,0 +1,63 @@
+package config
+
+import (
+	"os"
+	"strconv"
+	"strings"
+)
+
+// Config holds runtime configuration for the server and compute engine.
+type Config struct {
+	DatabaseURL      string
+	HTTPAddr         string
+	CEWorkers        int
+	AuthSecret       string
+	DefaultAdminPass string
+	CORSOrigins      []string
+	StaticDir        string
+	CacheEnabled     bool
+	OTelEndpoint     string
+	OTelLocalStdout  bool
+}
+
+// Load reads configuration from environment variables with safe development defaults.
+func Load() Config {
+	corsRaw := envOr("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+	var origins []string
+	for _, o := range strings.Split(corsRaw, ",") {
+		o = strings.TrimSpace(o)
+		if o != "" {
+			origins = append(origins, o)
+		}
+	}
+
+	workers := 2
+	if raw := os.Getenv("CE_WORKERS"); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v > 0 && v <= 32 {
+			workers = v
+		}
+	}
+
+	cacheEnabled := !strings.EqualFold(strings.TrimSpace(os.Getenv("CACHE_ENABLED")), "false")
+	otelLocal := strings.EqualFold(strings.TrimSpace(os.Getenv("OTEL_LOCAL_STDOUT")), "true")
+
+	return Config{
+		DatabaseURL:      envOr("DATABASE_URL", "postgres://undie:undie_dev_password@localhost:5433/undie?sslmode=disable"),
+		HTTPAddr:         envOr("HTTP_ADDR", ":9000"),
+		CEWorkers:        workers,
+		AuthSecret:       envOr("AUTH_SECRET", "undie-dev-auth-secret-change-in-production"),
+		DefaultAdminPass: envOr("DEFAULT_ADMIN_PASSWORD", "admin"),
+		CORSOrigins:      origins,
+		StaticDir:        os.Getenv("STATIC_DIR"),
+		CacheEnabled:     cacheEnabled,
+		OTelEndpoint:     strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")),
+		OTelLocalStdout:  otelLocal,
+	}
+}
+
+func envOr(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}

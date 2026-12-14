@@ -1,0 +1,68 @@
+name: CI & Undie Scan
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test-and-scan:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: undie
+          POSTGRES_PASSWORD: undie_dev_password
+          POSTGRES_DB: undie_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+
+      - name: Set up pnpm & Node
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install & build frontend
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Sync embedded UI & install migrations
+        run: |
+          rm -rf backend/internal/ui/dist
+          cp -r frontend/dist backend/internal/ui/dist
+          for f in migrations/*.up.sql; do
+            PGPASSWORD=undie_dev_password psql -h 127.0.0.1 -U undie -d undie_test -v ON_ERROR_STOP=1 -f "$f"
+          done
+
+      - name: Run Go tests with coverage
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgres://undie:undie_dev_password@127.0.0.1:5432/undie_test?sslmode=disable
+        run: |
+          go test -v -count=1 -tags embed_ui -coverprofile=../coverage.out ./...
+          go vet ./...
+
