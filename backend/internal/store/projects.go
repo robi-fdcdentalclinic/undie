@@ -471,7 +471,7 @@ func (s *Store) GetComponentTree(ctx context.Context, projectKey, branchName, qu
 
 	rows, err := s.pool.Query(ctx, `
 		SELECT id::text, project_id::text, branch_id::text, key, path, name, qualifier, language, lines_count,
-		       covered_lines, uncovered_lines, duplicated_lines
+		       covered_lines, uncovered_lines, duplicated_lines, duplicated_blocks
 		FROM components
 		WHERE branch_id = $1::uuid
 		  AND ($2 = '' OR path ILIKE '%' || $2 || '%' OR name ILIKE '%' || $2 || '%')
@@ -486,12 +486,14 @@ func (s *Store) GetComponentTree(ctx context.Context, projectKey, branchName, qu
 	compIdx := make(map[string]int)
 	for rows.Next() {
 		var c domain.Component
+		var rawBlocks []byte
 		if err := rows.Scan(
 			&c.ID, &c.ProjectID, &c.BranchID, &c.Key, &c.Path, &c.Name, &c.Qualifier, &c.Language, &c.LinesCount,
-			&c.CoveredLines, &c.UncoveredLines, &c.DuplicatedLines,
+			&c.CoveredLines, &c.UncoveredLines, &c.DuplicatedLines, &rawBlocks,
 		); err != nil {
 			return nil, fmt.Errorf("scanning component: %w", err)
 		}
+		_ = json.Unmarshal(rawBlocks, &c.DuplicatedBlocks)
 		ensureComponentSlices(&c)
 		c.Measures = make(map[string]float64)
 		compIdx[c.ID] = len(list)
@@ -537,23 +539,96 @@ func (s *Store) GetComponentSource(ctx context.Context, projectKey, branchName, 
 	}
 
 	var c domain.Component
+	var rawBlocks []byte
 	err = s.pool.QueryRow(ctx, `
 		SELECT id::text, project_id::text, branch_id::text, key, path, name, qualifier, language, source_text, lines_count,
-		       covered_lines, uncovered_lines, duplicated_lines
+		       covered_lines, uncovered_lines, duplicated_lines, duplicated_blocks
 		FROM components
 		WHERE branch_id = $1::uuid AND (path = $2 OR key = $2)
 		LIMIT 1
 	`, b.ID, filePath).Scan(
 		&c.ID, &c.ProjectID, &c.BranchID, &c.Key, &c.Path, &c.Name, &c.Qualifier, &c.Language, &c.SourceText, &c.LinesCount,
-		&c.CoveredLines, &c.UncoveredLines, &c.DuplicatedLines,
+		&c.CoveredLines, &c.UncoveredLines, &c.DuplicatedLines, &rawBlocks,
 	)
 	if err != nil {
 		return nil, nil, mapErr(err)
 	}
+	_ = json.Unmarshal(rawBlocks, &c.DuplicatedBlocks)
 	ensureComponentSlices(&c)
 	c.Measures = make(map[string]float64)
+	if b.LastAnalysisID != nil && *b.LastAnalysisID != "" {
+		if mRows, mErr := s.pool.Query(ctx, `SELECT metric_key, value_num FROM measures WHERE analysis_id = $1::uuid AND component_id = $2::uuid`, *b.LastAnalysisID, c.ID); mErr == nil {
+			for mRows.Next() {
+				var mk string
+				var val float64
+				if mRows.Scan(&mk, &val) == nil {
+					c.Measures[mk] = val
+				}
+			}
+			mRows.Close()
+		}
+	}
 	lines := strings.Split(strings.ReplaceAll(c.SourceText, "\r\n", "\n"), "\n")
 	return &c, lines, nil
+}
+
+func (s *Store) DeleteProjectBranch(ctx context.Context, projectKey, branchName string) error {
+	b, err := s.GetBranch(ctx, projectKey, branchName)
+	if err != nil {
+		return err
+	}
+	if b.Name != branchName {
+		return domain.ErrNotFound
+	}
+	if b.IsMain {
+		return fmt.Errorf("%w: cannot delete the main branch", domain.ErrInvalidInput)
+	}
+	tag, err := s.pool.Exec(ctx, `DELETE FROM project_branches WHERE id = $1::uuid`, b.ID)
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) CompareProjectBranches(ctx context.Context, projectKey, sourceBranch, targetBranch string) (*domain.BranchComparison, error) {
+	src, err := s.GetBranch(ctx, projectKey, sourceBranch)
+	if err != nil {
+		return nil, err
+	}
+	dst, err := s.GetBranch(ctx, projectKey, targetBranch)
+	if err != nil {
+		return nil, err
+	}
+
+	srcMeasures := map[string]float64{}
+	if src.LastAnalysisID != nil && *src.LastAnalysisID != "" {
+		if m, err := s.GetAnalysisProjectMeasures(ctx, *src.LastAnalysisID); err == nil {
+			srcMeasures = m
+		}
+	}
+	dstMeasures := map[string]float64{}
+	if dst.LastAnalysisID != nil && *dst.LastAnalysisID != "" {
+		if m, err := s.GetAnalysisProjectMeasures(ctx, *dst.LastAnalysisID); err == nil {
+			dstMeasures = m
+		}
+	}
+
+	delta := map[string]float64{}
+	for _, k := range []string{"bugs", "vulnerabilities", "code_smells", "security_hotspots_to_review", "coverage", "duplicated_lines_density", "complexity", "ncloc"} {
+		delta[k] = srcMeasures[k] - dstMeasures[k]
+	}
+
+	return &domain.BranchComparison{
+		ProjectKey:   projectKey,
+		SourceBranch: src.Name,
+		TargetBranch: dst.Name,
+		Source:       srcMeasures,
+		Target:       dstMeasures,
+		Delta:        delta,
+	}, nil
 }
 
 func ensureComponentSlices(c *domain.Component) {
@@ -565,5 +640,8 @@ func ensureComponentSlices(c *domain.Component) {
 	}
 	if c.DuplicatedLines == nil {
 		c.DuplicatedLines = []int{}
+	}
+	if c.DuplicatedBlocks == nil {
+		c.DuplicatedBlocks = []domain.DuplicatedBlock{}
 	}
 }

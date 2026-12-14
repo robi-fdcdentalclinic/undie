@@ -152,6 +152,46 @@ func (s *Server) handleListBranches(ctx *web.Ctx) error {
 	return nil
 }
 
+func (s *Server) handleDeleteBranch(ctx *web.Ctx) error {
+	var req struct {
+		Project string `json:"project" mod:"trim" validate:"required"`
+		Branch  string `json:"branch" mod:"trim" validate:"required"`
+	}
+	if !validateJSON(ctx, &req) {
+		return nil
+	}
+	if !s.checkProjectAccess(ctx, req.Project, "admin") {
+		return nil
+	}
+	if err := s.store.DeleteProjectBranch(ctx, req.Project, req.Branch); err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	if u := currentUser(ctx); u != nil {
+		s.store.RecordAudit(ctx, u.Login, "branch.delete", "project", req.Project, map[string]string{"branch": req.Branch})
+	}
+	ctx.Res().JSON(map[string]any{"deleted": true})
+	return nil
+}
+
+func (s *Server) handleCompareBranches(ctx *web.Ctx) error {
+	key := strings.TrimSpace(ctx.Req().Query("project"))
+	source := strings.TrimSpace(ctx.Req().Query("source"))
+	target := strings.TrimSpace(ctx.Req().Query("target"))
+	if key == "" || source == "" || target == "" {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "project, source, and target are required"})
+		return nil
+	}
+	if !s.checkProjectAccess(ctx, key, "browse") {
+		return nil
+	}
+	comparison, err := s.store.CompareProjectBranches(ctx, key, source, target)
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	ctx.Res().JSON(map[string]any{"comparison": comparison})
+	return nil
+}
+
 func (s *Server) handleComponentTree(ctx *web.Ctx) error {
 	key := strings.TrimSpace(ctx.Req().Query("project"))
 	branch := strings.TrimSpace(ctx.Req().Query("branch"))

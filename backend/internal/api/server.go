@@ -1,9 +1,11 @@
 package api
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -101,6 +103,8 @@ func (s *Server) RegisterRoutes(mux *ngamux.HttpServeMux) {
 	apiGroup.Post("/permission_templates/add_entry", gowok.Web.Handler.Handler(s.handleAddTemplateEntry), s.requirePolicy("templates", policy.ActionUpdate))
 	apiGroup.Post("/permission_templates/delete_entry", gowok.Web.Handler.Handler(s.handleDeleteTemplateEntry), s.requirePolicy("templates", policy.ActionDelete))
 	apiGroup.Get("/project_branches/list", gowok.Web.Handler.Handler(s.handleListBranches), s.optionalAuth)
+	apiGroup.Post("/project_branches/delete", gowok.Web.Handler.Handler(s.handleDeleteBranch), s.requireAuth)
+	apiGroup.Get("/project_branches/compare", gowok.Web.Handler.Handler(s.handleCompareBranches), s.optionalAuth)
 	apiGroup.Get("/components/tree", gowok.Web.Handler.Handler(s.handleComponentTree), s.optionalAuth)
 	apiGroup.Get("/sources/show", gowok.Web.Handler.Handler(s.handleSourceShow), s.optionalAuth)
 	apiGroup.Get("/measures/component", gowok.Web.Handler.Handler(s.handleMeasuresComponent), s.optionalAuth)
@@ -275,7 +279,17 @@ func currentUser(ctx context.Context) *domain.User {
 }
 
 func validateJSON[T any](ctx *web.Ctx, dst *T) bool {
-	validated, vErr := validator.ValidateJSON(ctx.Req().ToHttp(), *dst, validator.WithModify())
+	r := ctx.Req().ToHttp()
+	if strings.Contains(strings.ToLower(r.Header.Get("Content-Encoding")), "gzip") {
+		gz, err := gzip.NewReader(io.LimitReader(r.Body, 32<<20))
+		if err != nil {
+			ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "invalid gzip request body"})
+			return false
+		}
+		defer gz.Close()
+		r.Body = gz
+	}
+	validated, vErr := validator.ValidateJSON(r, *dst, validator.WithModify())
 	if vErr != nil {
 		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": vErr.Error()})
 		return false

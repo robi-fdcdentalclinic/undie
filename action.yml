@@ -89,6 +89,14 @@ inputs:
     description: 'Emit GitHub Actions workflow annotations for findings and gate failures'
     required: false
     default: 'true'
+  config:
+    description: 'Path to .undie.yaml config file'
+    required: false
+    default: ''
+  exclude:
+    description: 'Comma-separated path/glob patterns to exclude from scan'
+    required: false
+    default: ''
   scanner-bin:
     description: 'Optional path to a prebuilt undie-scanner binary'
     required: false
@@ -201,6 +209,8 @@ runs:
         INPUT_WAIT: ${{ inputs.wait }}
         INPUT_FAIL_ON_GATE: ${{ inputs.fail-on-gate }}
         INPUT_ANNOTATIONS: ${{ inputs.annotations }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_EXCLUDE: ${{ inputs.exclude }}
       run: |
         args=()
         [[ -n "$INPUT_SERVER" ]] && args+=(-server "$INPUT_SERVER")
@@ -220,6 +230,8 @@ runs:
         [[ -n "$INPUT_COBERTURA" ]] && args+=(-cobertura "$INPUT_COBERTURA")
         [[ -n "$INPUT_COVERAGE" ]] && args+=(-coverage "$INPUT_COVERAGE")
         [[ -n "$INPUT_DUPLICATION" ]] && args+=(-duplication "$INPUT_DUPLICATION")
+        [[ -n "$INPUT_CONFIG" ]] && args+=(-config "$INPUT_CONFIG")
+        [[ -n "$INPUT_EXCLUDE" ]] && args+=(-exclude "$INPUT_EXCLUDE")
         args+=("-blame=${INPUT_BLAME:-true}")
         args+=("-wait=${INPUT_WAIT:-true}")
         args+=("-fail-on-gate=${INPUT_FAIL_ON_GATE:-true}")

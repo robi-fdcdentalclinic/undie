@@ -10,11 +10,17 @@ import (
 func (s *Server) handleListWebhooks(ctx *web.Ctx) error {
 	var projectID *string
 	if projectKey := strings.TrimSpace(ctx.Req().Query("project")); projectKey != "" {
+		if !s.checkProjectAccess(ctx, projectKey, "admin") {
+			return nil
+		}
 		proj, err := s.store.GetProjectByKey(ctx, projectKey)
 		if err != nil {
 			return writeDomainErr(ctx, err)
 		}
 		projectID = &proj.ID
+	} else if u := currentUser(ctx); u == nil || u.Role != "admin" {
+		ctx.Res().Status(http.StatusForbidden).JSON(map[string]any{"error": "admin privilege required"})
+		return nil
 	}
 	hooks, err := s.store.ListWebhooks(ctx, projectID)
 	if err != nil {
@@ -65,6 +71,10 @@ func (s *Server) handleDeleteWebhook(ctx *web.Ctx) error {
 }
 
 func (s *Server) handleListWebhookDeliveries(ctx *web.Ctx) error {
+	if u := currentUser(ctx); u == nil || u.Role != "admin" {
+		ctx.Res().Status(http.StatusForbidden).JSON(map[string]any{"error": "admin privilege required"})
+		return nil
+	}
 	id := strings.TrimSpace(ctx.Req().Query("webhook"))
 	if id == "" {
 		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "webhook id is required"})

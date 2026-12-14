@@ -31,6 +31,11 @@ func main() {
 	}
 	defer pool.Close()
 
+	if err := db.ApplyMigrations(rootCtx, pool); err != nil {
+		slog.Error("failed to apply database migrations", "error", err)
+		os.Exit(1)
+	}
+
 	st := store.New(pool, cfg.AuthSecret)
 	if err := st.BootstrapDefaults(rootCtx, cfg.DefaultAdminPass); err != nil {
 		slog.Error("failed to bootstrap defaults", "error", err)

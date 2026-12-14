@@ -89,6 +89,23 @@ export interface Analysis {
   createdAt: string
 }
 
+export interface DuplicatedBlock {
+  startLine: number
+  endLine: number
+  targetPath: string
+  targetStartLine: number
+  targetEndLine: number
+}
+
+export interface BranchComparison {
+  projectKey: string
+  sourceBranch: string
+  targetBranch: string
+  source: Record<string, number>
+  target: Record<string, number>
+  delta: Record<string, number>
+}
+
 export interface Component {
   id: string
   projectId: string
@@ -102,6 +119,7 @@ export interface Component {
   coveredLines: number[]
   uncoveredLines: number[]
   duplicatedLines: number[]
+  duplicatedBlocks?: DuplicatedBlock[]
   measures?: Record<string, number>
 }
 

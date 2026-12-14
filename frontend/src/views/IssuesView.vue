@@ -377,6 +377,8 @@ onMounted(load)
             :covered-lines="sourceComp?.coveredLines"
             :uncovered-lines="sourceComp?.uncoveredLines"
             :duplicated-lines="sourceComp?.duplicatedLines"
+            :duplicated-blocks="sourceComp?.duplicatedBlocks"
+            :complexity="sourceComp?.measures?.complexity"
             :highlight-line="selected.line"
           />
 

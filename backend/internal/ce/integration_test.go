@@ -2,6 +2,7 @@ package ce_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -36,6 +37,10 @@ func TestEndToEndPostgresAndComputeEngine(t *testing.T) {
 		t.Fatalf("open pool: %v", err)
 	}
 	defer pool.Close()
+
+	if err := db.ApplyMigrations(ctx, pool); err != nil {
+		t.Fatalf("apply migrations: %v", err)
+	}
 
 	plugins.Configure(ctx, config.Config{CacheEnabled: true}, pool)
 
@@ -487,5 +492,50 @@ func TestEndToEndPostgresAndComputeEngine(t *testing.T) {
 		       (SELECT COUNT(*) FROM quality_profiles WHERE name = $1)
 	`, legacyName).Scan(&remainingLegacy); err != nil || remainingLegacy != 0 {
 		t.Fatalf("expected legacy rows removed, got remaining=%d err=%v", remainingLegacy, err)
+	}
+
+	// Verify gzip-compressed CE submission + branch comparison + branch delete.
+	var gzBuf bytes.Buffer
+	gzw := gzip.NewWriter(&gzBuf)
+	_, _ = gzw.Write([]byte(`{"projectKey":"e2e-proj","branch":"feat/gz","files":[{"path":"cmd/app.go","language":"go","content":"package main\nfunc main(){ if true {} }\n","lines":2}]}`))
+	_ = gzw.Close()
+	gzReq := httptest.NewRequest(http.MethodPost, "/api/ce/submit", &gzBuf)
+	gzReq.Header.Set("Content-Type", "application/json")
+	gzReq.Header.Set("Content-Encoding", "gzip")
+	gzReq.Header.Set("Authorization", "Bearer "+loginResp.Token)
+	gzRec := httptest.NewRecorder()
+	mux.ServeHTTP(gzRec, gzReq)
+	if gzRec.Code != http.StatusAccepted {
+		t.Fatalf("gzip /api/ce/submit failed: %d %s", gzRec.Code, gzRec.Body.String())
+	}
+	var gzSubmit struct {
+		Task domain.CETask `json:"task"`
+	}
+	_ = json.Unmarshal(gzRec.Body.Bytes(), &gzSubmit)
+	for i := 0; i < 40; i++ {
+		tr := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/ce/task?id="+gzSubmit.Task.ID, nil)
+		req.Header.Set("Authorization", "Bearer "+loginResp.Token)
+		mux.ServeHTTP(tr, req)
+		if strings.Contains(tr.Body.String(), `"SUCCESS"`) {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	cmpReq := httptest.NewRequest(http.MethodGet, "/api/project_branches/compare?project=e2e-proj&source=feat/gz&target=main", nil)
+	cmpReq.Header.Set("Authorization", "Bearer "+loginResp.Token)
+	cmpRec := httptest.NewRecorder()
+	mux.ServeHTTP(cmpRec, cmpReq)
+	if cmpRec.Code != http.StatusOK || !strings.Contains(cmpRec.Body.String(), `"sourceBranch":"feat/gz"`) {
+		t.Fatalf("branch compare failed: %d %s", cmpRec.Code, cmpRec.Body.String())
+	}
+
+	delBrReq := httptest.NewRequest(http.MethodPost, "/api/project_branches/delete", bytes.NewBufferString(`{"project":"e2e-proj","branch":"feat/gz"}`))
+	delBrReq.Header.Set("Authorization", "Bearer "+loginResp.Token)
+	delBrRec := httptest.NewRecorder()
+	mux.ServeHTTP(delBrRec, delBrReq)
+	if delBrRec.Code != http.StatusOK {
+		t.Fatalf("delete branch failed: %d %s", delBrRec.Code, delBrRec.Body.String())
 	}
 }

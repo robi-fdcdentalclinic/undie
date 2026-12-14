@@ -98,6 +98,9 @@ func (s *Server) handleCETask(ctx *web.Ctx) error {
 	if err != nil {
 		return writeDomainErr(ctx, err)
 	}
+	if !s.checkProjectAccess(ctx, task.ProjectKey, "browse") {
+		return nil
+	}
 	ctx.Res().JSON(map[string]any{"task": task})
 	return nil
 }
@@ -107,7 +110,14 @@ func (s *Server) handleCEActivity(ctx *web.Ctx) error {
 	if projectKey != "" && !s.checkProjectAccess(ctx, projectKey, "browse") {
 		return nil
 	}
-	tasks, err := s.store.ListCEActivity(ctx, projectKey, strings.TrimSpace(ctx.Req().Query("status")))
+	u := currentUser(ctx)
+	viewerID := ""
+	viewerAdmin := false
+	if u != nil {
+		viewerID = u.ID
+		viewerAdmin = u.Role == "admin"
+	}
+	tasks, err := s.store.ListCEActivity(ctx, projectKey, strings.TrimSpace(ctx.Req().Query("status")), viewerID, viewerAdmin)
 	if err != nil {
 		return writeDomainErr(ctx, err)
 	}

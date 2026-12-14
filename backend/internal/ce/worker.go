@@ -71,6 +71,12 @@ func (e *Engine) Wake() {
 }
 
 func (e *Engine) Start(ctx context.Context) {
+	if recovered, err := e.store.RecoverStaleCETasks(ctx, 10*time.Minute); err != nil {
+		slog.Warn("failed recovering stale ce tasks", "error", err)
+	} else if recovered > 0 {
+		slog.Info("recovered stale ce tasks", "count", recovered)
+	}
+
 	for i := 0; i < e.workers; i++ {
 		workerID := i + 1
 		e.wg.Add(1)
@@ -95,6 +101,10 @@ func (e *Engine) runHousekeeping(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if recovered, err := e.store.RecoverStaleCETasks(ctx, 10*time.Minute); err == nil && recovered > 0 {
+				slog.Info("recovered stale ce tasks", "count", recovered)
+				e.Wake()
+			}
 			res, err := e.store.RunHousekeeping(ctx, 30, 30)
 			if err != nil && !errors.Is(err, context.Canceled) {
 				slog.Warn("housekeeping failed", "error", err)
@@ -252,6 +262,7 @@ func (e *Engine) executeTask(ctx context.Context, task *domain.CETask) error {
 	fileMetrics := make(map[string]map[string]float64, len(payload.Files))
 	seenDirs := make(map[string]struct{})
 	totalLOC := 0
+	totalComplexity := 0
 	covSum := 0.0
 	covWeight := 0.0
 	dupSum := 0.0
@@ -271,6 +282,11 @@ func (e *Engine) executeTask(ctx context.Context, task *domain.CETask) error {
 			linesCount = countLines(f.Content)
 		}
 		totalLOC += linesCount
+		complexity := f.Complexity
+		if complexity <= 0 && f.Content != "" {
+			complexity = report.ComputeComplexity(f.Content, lang)
+		}
+		totalComplexity += complexity
 
 		if dir := filepath.ToSlash(filepath.Dir(cleanPath)); dir != "." && dir != "" {
 			if _, ok := seenDirs[dir]; !ok {
@@ -287,15 +303,19 @@ func (e *Engine) executeTask(ctx context.Context, task *domain.CETask) error {
 		covLines := nonNilInts(f.CoveredLines)
 		uncovLines := nonNilInts(f.UncoveredLines)
 		dupLines := nonNilInts(f.DuplicatedLines)
+		dupBlocksJSON, _ := json.Marshal(f.DuplicatedBlocks)
+		if len(f.DuplicatedBlocks) == 0 {
+			dupBlocksJSON = []byte("[]")
+		}
 
 		compKey := project.Key + ":" + cleanPath
 		var compID string
 		err := tx.QueryRow(ctx, `
 			INSERT INTO components (
 				project_id, branch_id, key, path, name, qualifier, language, source_text, lines_count,
-				covered_lines, uncovered_lines, duplicated_lines, updated_at
+				covered_lines, uncovered_lines, duplicated_lines, duplicated_blocks, updated_at
 			)
-			VALUES ($1::uuid, $2::uuid, $3, $4, $5, 'FIL', $6, $7, $8, $9, $10, $11, NOW())
+			VALUES ($1::uuid, $2::uuid, $3, $4, $5, 'FIL', $6, $7, $8, $9, $10, $11, $12, NOW())
 			ON CONFLICT (branch_id, key) DO UPDATE SET
 				language = EXCLUDED.language,
 				source_text = CASE WHEN EXCLUDED.source_text <> '' THEN EXCLUDED.source_text ELSE components.source_text END,
@@ -303,10 +323,11 @@ func (e *Engine) executeTask(ctx context.Context, task *domain.CETask) error {
 				covered_lines = EXCLUDED.covered_lines,
 				uncovered_lines = EXCLUDED.uncovered_lines,
 				duplicated_lines = EXCLUDED.duplicated_lines,
+				duplicated_blocks = EXCLUDED.duplicated_blocks,
 				updated_at = NOW()
 			RETURNING id::text
 		`, project.ID, branch.ID, compKey, cleanPath, filepath.Base(cleanPath), lang, f.Content, linesCount,
-			covLines, uncovLines, dupLines).Scan(&compID)
+			covLines, uncovLines, dupLines, dupBlocksJSON).Scan(&compID)
 		if err != nil {
 			return fmt.Errorf("upserting component %s: %w", cleanPath, err)
 		}
@@ -315,7 +336,8 @@ func (e *Engine) executeTask(ctx context.Context, task *domain.CETask) error {
 			fileLineAuthors[cleanPath] = f.LineAuthors
 		}
 		fileMetrics[compID] = map[string]float64{
-			"ncloc": float64(linesCount),
+			"ncloc":      float64(linesCount),
+			"complexity": float64(complexity),
 		}
 		if f.HasCoverage || len(covLines) > 0 || len(uncovLines) > 0 {
 			pct := f.Coverage
@@ -657,9 +679,10 @@ func (e *Engine) executeTask(ctx context.Context, task *domain.CETask) error {
 	}
 
 	projectMetrics := map[string]float64{
-		"ncloc":                         float64(totalLOC),
-		"files":                         float64(len(fileComponentIDs)),
-		"bugs":                          float64(sum.bugs),
+		"ncloc":                           float64(totalLOC),
+		"files":                           float64(len(fileComponentIDs)),
+		"complexity":                      float64(totalComplexity),
+		"bugs":                            float64(sum.bugs),
 		"vulnerabilities":               float64(sum.vulns),
 		"code_smells":                   float64(sum.smells),
 		"security_hotspots":             float64(sum.hotspots),

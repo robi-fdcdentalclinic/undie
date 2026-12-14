@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/undie/undie/internal/domain"
 )
@@ -88,7 +89,26 @@ func (s *Store) GetCETask(ctx context.Context, id string) (*domain.CETask, error
 	return &t, nil
 }
 
-func (s *Store) ListCEActivity(ctx context.Context, projectKey, status string) ([]domain.CETask, error) {
+// RecoverStaleCETasks requeues tasks left IN_PROGRESS longer than staleAfter after a worker crash.
+func (s *Store) RecoverStaleCETasks(ctx context.Context, staleAfter time.Duration) (int64, error) {
+	secs := int64(staleAfter.Seconds())
+	if secs <= 0 {
+		secs = 600
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE ce_tasks
+		SET status = 'PENDING', started_at = NULL
+		WHERE status = 'IN_PROGRESS'
+		  AND started_at IS NOT NULL
+		  AND started_at < NOW() - ($1 * INTERVAL '1 second')
+	`, secs)
+	if err != nil {
+		return 0, mapErr(err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (s *Store) ListCEActivity(ctx context.Context, projectKey, status, viewerUserID string, viewerIsAdmin bool) ([]domain.CETask, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT c.id::text, c.project_id::text, p.key, p.name, c.branch_name, c.task_type, c.status,
 		       c.analysis_id::text, c.error_message, c.submitted_at, c.started_at, c.finished_at
@@ -96,9 +116,21 @@ func (s *Store) ListCEActivity(ctx context.Context, projectKey, status string) (
 		JOIN projects p ON p.id = c.project_id
 		WHERE ($1 = '' OR p.key = $1)
 		  AND ($2 = '' OR c.status = $2)
+		  AND (
+		    p.visibility = 'public'
+		    OR $4 = TRUE
+		    OR ($3 <> '' AND (
+		      EXISTS (SELECT 1 FROM project_permissions pp WHERE pp.project_id = p.id AND pp.user_id = $3::uuid)
+		      OR EXISTS (
+		        SELECT 1 FROM project_group_permissions pgp
+		        JOIN user_group_members gm ON gm.group_id = pgp.group_id
+		        WHERE pgp.project_id = p.id AND gm.user_id = $3::uuid
+		      )
+		    ))
+		  )
 		ORDER BY c.submitted_at DESC
 		LIMIT 100
-	`, projectKey, status)
+	`, projectKey, status, viewerUserID, viewerIsAdmin)
 	if err != nil {
 		return nil, fmt.Errorf("listing ce activity: %w", err)
 	}

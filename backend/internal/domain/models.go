@@ -209,20 +209,38 @@ type CETask struct {
 }
 
 type Component struct {
-	ID              string             `json:"id"`
-	ProjectID       string             `json:"projectId"`
-	BranchID        string             `json:"branchId"`
-	Key             string             `json:"key"`
-	Path            string             `json:"path"`
-	Name            string             `json:"name"`
-	Qualifier       string             `json:"qualifier"`
-	Language        string             `json:"language"`
-	SourceText      string             `json:"-"`
-	LinesCount      int                `json:"linesCount"`
-	CoveredLines    []int              `json:"coveredLines"`
-	UncoveredLines  []int              `json:"uncoveredLines"`
-	DuplicatedLines []int              `json:"duplicatedLines"`
-	Measures        map[string]float64 `json:"measures,omitempty"`
+	ID               string             `json:"id"`
+	ProjectID        string             `json:"projectId"`
+	BranchID         string             `json:"branchId"`
+	Key              string             `json:"key"`
+	Path             string             `json:"path"`
+	Name             string             `json:"name"`
+	Qualifier        string             `json:"qualifier"`
+	Language         string             `json:"language"`
+	SourceText       string             `json:"-"`
+	LinesCount       int                `json:"linesCount"`
+	CoveredLines     []int              `json:"coveredLines"`
+	UncoveredLines   []int              `json:"uncoveredLines"`
+	DuplicatedLines  []int              `json:"duplicatedLines"`
+	DuplicatedBlocks []DuplicatedBlock  `json:"duplicatedBlocks"`
+	Measures         map[string]float64 `json:"measures,omitempty"`
+}
+
+type DuplicatedBlock struct {
+	StartLine       int    `json:"startLine"`
+	EndLine         int    `json:"endLine"`
+	TargetPath      string `json:"targetPath"`
+	TargetStartLine int    `json:"targetStartLine"`
+	TargetEndLine   int    `json:"targetEndLine"`
+}
+
+type BranchComparison struct {
+	ProjectKey   string             `json:"projectKey"`
+	SourceBranch string             `json:"sourceBranch"`
+	TargetBranch string             `json:"targetBranch"`
+	Source       map[string]float64 `json:"source"`
+	Target       map[string]float64 `json:"target"`
+	Delta        map[string]float64 `json:"delta"`
 }
 
 type Measure struct {
@@ -431,17 +449,19 @@ type ReportPayload struct {
 }
 
 type ReportFile struct {
-	Path              string  `json:"path"`
-	Language          string  `json:"language,omitempty"`
-	Content           string  `json:"content,omitempty"`
-	Lines             int     `json:"lines,omitempty"`
-	Coverage          float64 `json:"coverage,omitempty"`
-	HasCoverage       bool    `json:"hasCoverage,omitempty"`
-	CoveredLines      []int          `json:"coveredLines,omitempty"`
-	UncoveredLines    []int          `json:"uncoveredLines,omitempty"`
-	DuplicatedLines   []int          `json:"duplicatedLines,omitempty"`
-	DuplicatedDensity float64        `json:"duplicatedDensity,omitempty"`
-	LineAuthors       map[int]string `json:"lineAuthors,omitempty"`
+	Path              string            `json:"path"`
+	Language          string            `json:"language,omitempty"`
+	Content           string            `json:"content,omitempty"`
+	Lines             int               `json:"lines,omitempty"`
+	Complexity        int               `json:"complexity,omitempty"`
+	Coverage          float64           `json:"coverage,omitempty"`
+	HasCoverage       bool              `json:"hasCoverage,omitempty"`
+	CoveredLines      []int             `json:"coveredLines,omitempty"`
+	UncoveredLines    []int             `json:"uncoveredLines,omitempty"`
+	DuplicatedLines   []int             `json:"duplicatedLines,omitempty"`
+	DuplicatedBlocks  []DuplicatedBlock `json:"duplicatedBlocks,omitempty"`
+	DuplicatedDensity float64           `json:"duplicatedDensity,omitempty"`
+	LineAuthors       map[int]string    `json:"lineAuthors,omitempty"`
 }
 
 type ReportIssue struct {

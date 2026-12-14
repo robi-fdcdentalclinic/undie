@@ -10,11 +10,17 @@ import (
 func (s *Server) handleListSCM(ctx *web.Ctx) error {
 	projectID := ""
 	if projectKey := strings.TrimSpace(ctx.Req().Query("project")); projectKey != "" {
+		if !s.checkProjectAccess(ctx, projectKey, "admin") {
+			return nil
+		}
 		proj, err := s.store.GetProjectByKey(ctx, projectKey)
 		if err != nil {
 			return writeDomainErr(ctx, err)
 		}
 		projectID = proj.ID
+	} else if u := currentUser(ctx); u == nil || u.Role != "admin" {
+		ctx.Res().Status(http.StatusForbidden).JSON(map[string]any{"error": "admin privilege required"})
+		return nil
 	}
 	items, err := s.store.ListSCMIntegrations(ctx, projectID)
 	if err != nil {

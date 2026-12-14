@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -52,12 +53,73 @@ func main() {
 	wait := flag.Bool("wait", true, "Wait for Compute Engine task completion and enforce Quality Gate")
 	failOnGate := flag.Bool("fail-on-gate", true, "Exit non-zero when Quality Gate returns ERROR (requires -wait)")
 	annotations := flag.Bool("annotations", true, "Emit GitHub Actions workflow annotations when running in GitHub Actions")
+	configPath := flag.String("config", "", "Path to .undie.yaml config file (auto-detected if present)")
+	exclude := flag.String("exclude", "", "Comma-separated path/glob patterns to exclude from scan")
 	flag.Parse()
 
 	setFlags := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) {
 		setFlags[f.Name] = true
 	})
+
+	fileCfg, _, cfgErr := loadScannerConfig(*configPath, *srcDir)
+	if cfgErr != nil {
+		fmt.Fprintf(os.Stderr, "error loading scanner config: %v\n", cfgErr)
+		os.Exit(2)
+	}
+	var cfgExcludes []string
+	if fileCfg != nil {
+		if !setFlags["server"] && strings.TrimSpace(fileCfg.Server) != "" {
+			*serverURL = fileCfg.Server
+		}
+		if !setFlags["project"] && strings.TrimSpace(fileCfg.Project) != "" {
+			*projectKey = fileCfg.Project
+			setFlags["project"] = true
+		}
+		if !setFlags["name"] && strings.TrimSpace(fileCfg.Name) != "" {
+			*projectName = fileCfg.Name
+			setFlags["name"] = true
+		}
+		if !setFlags["branch"] && strings.TrimSpace(fileCfg.Branch) != "" {
+			*branch = fileCfg.Branch
+			setFlags["branch"] = true
+		}
+		if !setFlags["sources"] && strings.TrimSpace(fileCfg.Sources) != "" {
+			*srcDir = fileCfg.Sources
+		}
+		if !setFlags["sarif"] && len(fileCfg.SARIF) > 0 {
+			*sarifPaths = strings.Join(fileCfg.SARIF, ",")
+		}
+		if !setFlags["issues"] && strings.TrimSpace(fileCfg.Issues) != "" {
+			*issuesPath = fileCfg.Issues
+		}
+		if !setFlags["coverprofile"] && strings.TrimSpace(fileCfg.CoverProfile) != "" {
+			*coverProfile = fileCfg.CoverProfile
+		}
+		if !setFlags["module"] && strings.TrimSpace(fileCfg.Module) != "" {
+			*goModule = fileCfg.Module
+		}
+		if !setFlags["lcov"] && strings.TrimSpace(fileCfg.LCOV) != "" {
+			*lcovPath = fileCfg.LCOV
+		}
+		if !setFlags["cobertura"] && strings.TrimSpace(fileCfg.Cobertura) != "" {
+			*coberturaPath = fileCfg.Cobertura
+		}
+		if !setFlags["blame"] && fileCfg.Blame != nil {
+			*blame = *fileCfg.Blame
+		}
+		if !setFlags["wait"] && fileCfg.Wait != nil {
+			*wait = *fileCfg.Wait
+		}
+		if !setFlags["fail-on-gate"] && fileCfg.FailOnGate != nil {
+			*failOnGate = *fileCfg.FailOnGate
+		}
+		if !setFlags["annotations"] && fileCfg.Annotations != nil {
+			*annotations = *fileCfg.Annotations
+		}
+		cfgExcludes = fileCfg.Exclude
+	}
+	excludePatterns := parseExcludePatterns(cfgExcludes, *exclude)
 
 	ci := ciConfig{
 		ProjectKey:  *projectKey,
@@ -78,7 +140,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	files, err := collectSourceFiles(*srcDir, *blame)
+	files, err := collectSourceFiles(*srcDir, *blame, excludePatterns)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error collecting sources: %v\n", err)
 		os.Exit(1)
@@ -178,6 +240,8 @@ func main() {
 		allIssues = append(allIssues, extra...)
 	}
 
+	allIssues = filterExcludedIssues(allIssues, excludePatterns)
+
 	metrics := map[string]float64{}
 	if *coverage >= 0 {
 		metrics["coverage"] = *coverage
@@ -204,13 +268,22 @@ func main() {
 		os.Exit(1)
 	}
 
+	var gzBuf bytes.Buffer
+	gzw := gzip.NewWriter(&gzBuf)
+	if _, err := gzw.Write(body); err != nil {
+		fmt.Fprintf(os.Stderr, "error compressing report: %v\n", err)
+		os.Exit(1)
+	}
+	_ = gzw.Close()
+
 	base := strings.TrimRight(*serverURL, "/")
-	req, err := http.NewRequest(http.MethodPost, base+"/api/ce/submit", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, base+"/api/ce/submit", &gzBuf)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error creating request: %v\n", err)
 		os.Exit(1)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Encoding", "gzip")
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(*token))
 
 	client := &http.Client{Timeout: 60 * time.Second}
@@ -410,7 +483,21 @@ func waitForTaskAndGate(opts waitGateOptions) error {
 	return fmt.Errorf("timed out waiting for ce task %s", opts.TaskID)
 }
 
-func collectSourceFiles(root string, collectBlame bool) ([]domain.ReportFile, error) {
+func filterExcludedIssues(issues []domain.ReportIssue, excludePatterns []string) []domain.ReportIssue {
+	if len(excludePatterns) == 0 || len(issues) == 0 {
+		return issues
+	}
+	filtered := make([]domain.ReportIssue, 0, len(issues))
+	for _, iss := range issues {
+		if iss.FilePath != "" && isPathExcluded(iss.FilePath, excludePatterns) {
+			continue
+		}
+		filtered = append(filtered, iss)
+	}
+	return filtered
+}
+
+func collectSourceFiles(root string, collectBlame bool, excludePatterns []string) ([]domain.ReportFile, error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
@@ -427,10 +514,23 @@ func collectSourceFiles(root string, collectBlame bool) ([]domain.ReportFile, er
 		if walkErr != nil {
 			return walkErr
 		}
+		rel, err := filepath.Rel(absRoot, path)
+		if err != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+
 		if d.IsDir() {
 			if ignoredDirs[d.Name()] || (strings.HasPrefix(d.Name(), ".") && path != absRoot) {
 				return filepath.SkipDir
 			}
+			if rel != "." && isPathExcluded(rel+"/", excludePatterns) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+
+		if isPathExcluded(rel, excludePatterns) {
 			return nil
 		}
 
@@ -439,11 +539,6 @@ func collectSourceFiles(root string, collectBlame bool) ([]domain.ReportFile, er
 			return nil
 		}
 
-		rel, err := filepath.Rel(absRoot, path)
-		if err != nil {
-			return nil
-		}
-		rel = filepath.ToSlash(rel)
 		lang := report.DetectLanguage(rel)
 		if lang == "generic" && filepath.Ext(rel) == "" {
 			return nil
@@ -464,6 +559,7 @@ func collectSourceFiles(root string, collectBlame bool) ([]domain.ReportFile, er
 			Language:    lang,
 			Content:     content,
 			Lines:       strings.Count(content, "\n") + 1,
+			Complexity:  report.ComputeComplexity(content, lang),
 			LineAuthors: lineAuthors,
 		})
 		return nil

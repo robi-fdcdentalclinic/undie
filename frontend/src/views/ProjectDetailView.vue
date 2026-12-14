@@ -10,6 +10,7 @@ import { useDebouncedWatch } from '../composables/useDebouncedWatch'
 import { useIssueKeyNav } from '../composables/useIssueKeyNav'
 import type {
   Analysis,
+  BranchComparison,
   CETask,
   Component,
   Issue,
@@ -71,6 +72,8 @@ const measures = ref<Record<string, number>>({})
 const latestAnalysis = ref<Analysis | null>(null)
 const analyses = ref<Analysis[]>([])
 const history = ref<MeasureHistoryPoint[]>([])
+const compareTarget = ref('')
+const comparison = ref<BranchComparison | null>(null)
 const qualityGates = ref<QualityGate[]>([])
 const newCodeForm = ref({ type: 'PREVIOUS_VERSION', value: '' })
 const sseConnected = ref(false)
@@ -129,13 +132,63 @@ async function loadOverview() {
     }
     branches.value = ov.branches || []
     if (!selectedBranch.value && ov.branch) selectedBranch.value = ov.branch.name
+    if (branches.value.length > 1) {
+      const other = branches.value.find((b) => b.name !== selectedBranch.value)
+      if (!compareTarget.value || compareTarget.value === selectedBranch.value) {
+        compareTarget.value = other?.name || ''
+      }
+    } else {
+      compareTarget.value = ''
+      comparison.value = null
+    }
     measures.value = ov.measures || {}
     latestAnalysis.value = ov.latestAnalysis
     analyses.value = ov.analyses || []
     qualityGates.value = qgRes.qualitygates || []
     history.value = histRes.history || []
+    if (compareTarget.value && selectedBranch.value && compareTarget.value !== selectedBranch.value) {
+      await loadBranchComparison()
+    } else {
+      comparison.value = null
+    }
   } catch (e: any) {
     error.value = e.message
+  }
+}
+
+async function loadBranchComparison() {
+  if (!selectedBranch.value || !compareTarget.value || selectedBranch.value === compareTarget.value) {
+    comparison.value = null
+    return
+  }
+  try {
+    const res = await apiGet<{ comparison: BranchComparison }>(
+      `/api/project_branches/compare?project=${encodeURIComponent(projectKey.value)}&source=${encodeURIComponent(selectedBranch.value)}&target=${encodeURIComponent(compareTarget.value)}`,
+    )
+    comparison.value = res.comparison
+  } catch {
+    comparison.value = null
+  }
+}
+
+async function deleteSelectedBranch() {
+  if (!authState.user) {
+    authState.loginModalOpen = true
+    return
+  }
+  const active = branches.value.find((b) => b.name === selectedBranch.value)
+  if (!active || active.isMain) return
+  try {
+    await apiPost('/api/project_branches/delete', {
+      project: projectKey.value,
+      branch: active.name,
+    })
+    notify(`Deleted branch ${active.name}`)
+    selectedBranch.value = ''
+    comparison.value = null
+    await loadOverview()
+  } catch (e: any) {
+    notify(e.message || 'Delete branch failed', 'destructive')
   }
 }
 
@@ -535,6 +588,16 @@ onBeforeUnmount(() => {
                 {{ b.name }}{{ b.prNumber ? ` (PR #${b.prNumber})` : '' }}
               </option>
             </Select>
+            <Button
+              v-if="branches.find((b) => b.name === selectedBranch && !b.isMain)"
+              variant="outline"
+              size="xs"
+              class="text-destructive"
+              title="Delete non-main branch"
+              @click="deleteSelectedBranch"
+            >
+              Delete
+            </Button>
           </div>
           <div class="flex items-center gap-1.5 text-xs">
             <span class="text-muted-foreground">Quality Gate:</span>
@@ -678,9 +741,60 @@ onBeforeUnmount(() => {
               <div class="text-2xl font-bold">{{ (measures.duplicated_lines_density ?? 0).toFixed(1) }}%</div>
               <div class="text-xs text-muted-foreground">Duplicated</div>
             </div>
+            <div>
+              <div class="text-2xl font-bold">{{ measures.complexity ?? 0 }}</div>
+              <div class="text-xs text-muted-foreground">Complexity</div>
+            </div>
           </div>
         </Card>
       </div>
+
+      <Card v-if="branches.length > 1" class="space-y-3 p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="text-xs font-semibold uppercase text-muted-foreground">
+            Branch Comparison ({{ selectedBranch }} vs {{ compareTarget || '—' }})
+          </div>
+          <div class="flex items-center gap-2 text-xs">
+            <span class="text-muted-foreground">Compare with:</span>
+            <Select v-model="compareTarget" class="h-7 text-xs" @change="loadBranchComparison">
+              <option v-for="b in branches.filter((item) => item.name !== selectedBranch)" :key="b.id" :value="b.name">
+                {{ b.name }}
+              </option>
+            </Select>
+          </div>
+        </div>
+        <div v-if="comparison" class="grid gap-2 sm:grid-cols-3 lg:grid-cols-6 text-xs">
+          <div
+            v-for="m in [
+              { key: 'bugs', label: 'Bugs', inv: true },
+              { key: 'vulnerabilities', label: 'Vulns', inv: true },
+              { key: 'code_smells', label: 'Smells', inv: true },
+              { key: 'coverage', label: 'Coverage %', inv: false },
+              { key: 'duplicated_lines_density', label: 'Dup %', inv: true },
+              { key: 'complexity', label: 'Complexity', inv: true },
+            ]"
+            :key="m.key"
+            class="rounded-md border border-border bg-muted/30 px-3 py-2"
+          >
+            <div class="text-muted-foreground">{{ m.label }}</div>
+            <div class="mt-0.5 flex items-baseline gap-2 font-semibold">
+              <span>{{ (comparison.source[m.key] ?? 0).toFixed(m.key.includes('coverage') || m.key.includes('dup') ? 1 : 0) }}</span>
+              <span
+                class="text-[11px]"
+                :class="
+                  (comparison.delta[m.key] ?? 0) === 0
+                    ? 'text-muted-foreground'
+                    : ((comparison.delta[m.key] ?? 0) > 0) !== m.inv
+                      ? 'text-emerald-600'
+                      : 'text-rose-600'
+                "
+              >
+                {{ (comparison.delta[m.key] ?? 0) > 0 ? '+' : '' }}{{ (comparison.delta[m.key] ?? 0).toFixed(m.key.includes('coverage') || m.key.includes('dup') ? 1 : 0) }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </Card>
 
       <TrendChart :history="history" />
 
@@ -834,6 +948,8 @@ onBeforeUnmount(() => {
               :covered-lines="sourceComp?.coveredLines"
               :uncovered-lines="sourceComp?.uncoveredLines"
               :duplicated-lines="sourceComp?.duplicatedLines"
+              :duplicated-blocks="sourceComp?.duplicatedBlocks"
+              :complexity="sourceComp?.measures?.complexity"
               :highlight-line="selectedIssue.line"
             />
 
@@ -947,6 +1063,8 @@ onBeforeUnmount(() => {
           :covered-lines="sourceComp.coveredLines"
           :uncovered-lines="sourceComp.uncoveredLines"
           :duplicated-lines="sourceComp.duplicatedLines"
+          :duplicated-blocks="sourceComp.duplicatedBlocks"
+          :complexity="sourceComp.measures?.complexity"
         />
         <Card v-else class="border-dashed p-12 text-center text-sm text-muted-foreground shadow-none">
           Select a file from the left tree to inspect source lines, coverage gutters, duplication highlights, and inline issues.

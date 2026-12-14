@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { Issue } from '../types'
+import type { DuplicatedBlock, Issue } from '../types'
 import { highlightLine as formatCodeLine } from '../utils/highlight'
 import SeverityBadge from './SeverityBadge.vue'
 import TypeBadge from './TypeBadge.vue'
@@ -13,6 +13,8 @@ const props = defineProps<{
   coveredLines?: number[]
   uncoveredLines?: number[]
   duplicatedLines?: number[]
+  duplicatedBlocks?: DuplicatedBlock[]
+  complexity?: number
   highlightLine?: number
 }>()
 
@@ -49,7 +51,28 @@ const dupSet = computed(() => new Set(props.duplicatedLines || []))
         <span v-if="dupSet.size" class="flex items-center gap-1">
           <span class="inline-block h-2.5 w-1.5 rounded-xs bg-amber-400" /> Duplicated ({{ dupSet.size }})
         </span>
+        <span v-if="complexity && complexity > 0" class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-foreground">
+          Complexity {{ complexity }}
+        </span>
         <span>{{ lines.length }} lines · {{ issues.length }} findings</span>
+      </div>
+    </div>
+
+    <div
+      v-if="duplicatedBlocks && duplicatedBlocks.length > 0"
+      class="border-b border-amber-500/20 bg-amber-500/5 px-4 py-2 text-[11px] text-muted-foreground"
+    >
+      <div class="font-semibold text-amber-700 dark:text-amber-400">
+        Duplicated Blocks ({{ duplicatedBlocks.length }})
+      </div>
+      <div class="mt-1 flex flex-wrap gap-2">
+        <span
+          v-for="(blk, bi) in duplicatedBlocks"
+          :key="bi"
+          class="rounded border border-amber-500/30 bg-card px-2 py-0.5 font-mono"
+        >
+          L{{ blk.startLine }}–{{ blk.endLine }} ↔ {{ blk.targetPath }}:{{ blk.targetStartLine }}–{{ blk.targetEndLine }}
+        </span>
       </div>
     </div>
 
