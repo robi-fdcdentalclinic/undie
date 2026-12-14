@@ -1,0 +1,33 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-undie}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_pg_password}
+      POSTGRES_DB: ${POSTGRES_DB:-undie}
+    volumes:
+      - undie_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-undie} -d ${POSTGRES_DB:-undie}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  undie:
+    image: ${UNDIE_IMAGE:-ghcr.io/robi-fdcdentalclinic/undie:latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${UNDIE_PORT:-9000}:9000"
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-undie}:${POSTGRES_PASSWORD:-change_me_pg_password}@postgres:5432/${POSTGRES_DB:-undie}?sslmode=disable
+      HTTP_ADDR: ":9000"
+      AUTH_SECRET: ${AUTH_SECRET:-replace-with-a-long-random-secret}
+      DEFAULT_ADMIN_PASSWORD: ${DEFAULT_ADMIN_PASSWORD:-admin}
+      CE_WORKERS: ${CE_WORKERS:-2}
+
+volumes:
+  undie_pgdata:

@@ -64,3 +64,23 @@ When running in GitHub Actions, `undie-scanner` automatically:
 - Infers `-project`, `-branch`, `-revision`, `-pr`, and `-pr-target` from `GITHUB_REPOSITORY`, `GITHUB_REF`, `GITHUB_HEAD_REF`, `GITHUB_BASE_REF`, `GITHUB_SHA`, and `GITHUB_EVENT_PATH`.
 - Writes `quality_gate_status`, `task_id`, and `project_url` to `$GITHUB_OUTPUT`.
 - Appends a Markdown Quality Gate breakdown to `$GITHUB_STEP_SUMMARY` and emits GitHub workflow annotations (`::warning` / `::error`) on findings and failed gate conditions (disable with `-annotations=false` or `fail-on-gate: 'false'`).
+
+## Deploy with Docker (GHCR)
+
+Multi-architecture images (`linux/amd64`, `linux/arm64`) are published by [docker.yml](.github/workflows/docker.yml) to GitHub Container Registry (`ghcr.io`):
+
+```bash
+AUTH_SECRET="$(openssl rand -hex 32)" \
+POSTGRES_PASSWORD="strong_pg_password" \
+docker compose -f docker-compose.deploy.yml up -d
+```
+
+Or run the server container directly against an existing PostgreSQL instance (`undie-server` automatically applies database migrations on startup):
+
+```bash
+docker run -d --name undie \
+  -p 9000:9000 \
+  -e DATABASE_URL="postgres://user:pass@host:5432/undie?sslmode=disable" \
+  -e AUTH_SECRET="replace-with-random-secret" \
+  ghcr.io/robi-fdcdentalclinic/undie:latest
+```

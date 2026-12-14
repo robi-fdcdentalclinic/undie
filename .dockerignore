@@ -1,0 +1,16 @@
+.git
+.env
+.agents
+skills-lock.json
+bin
+.pnpm-store
+build-errors.log
+frontend/node_modules
+frontend/dist
+frontend/playwright-report
+frontend/test-results
+backend/tmp
+backend/internal/ui/dist
+backend/report.sarif
+*.sarif
+coverage.out
