@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -52,29 +54,26 @@ func ApplyMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 		return fmt.Errorf("ensuring schema_migrations table: %w", err)
 	}
 
-	// If an existing database was bootstrapped via raw psql before schema_migrations existed,
-	// mark baseline migrations (1..5) as applied rather than re-running CREATE TABLE.
-	var count int
-	var hasNotifications bool
-	_ = conn.QueryRow(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count)
-	_ = conn.QueryRow(ctx, `SELECT to_regclass('public.notifications') IS NOT NULL`).Scan(&hasNotifications)
-	if count == 0 && hasNotifications {
-		for _, mf := range files {
-			if mf.version <= 5 {
-				if _, err := conn.Exec(ctx, `INSERT INTO schema_migrations (version, dirty) VALUES ($1, FALSE) ON CONFLICT DO NOTHING`, mf.version); err != nil {
-					return fmt.Errorf("recording baseline migration %d: %w", mf.version, err)
-				}
+	currentVersion, err := readMigrationState(ctx, conn)
+	if err != nil {
+		return err
+	}
+
+	if currentVersion == 0 {
+		baseline, err := detectSchemaBaseline(ctx, conn)
+		if err != nil {
+			return fmt.Errorf("detecting existing schema baseline: %w", err)
+		}
+		if baseline > 0 {
+			if err := recordSingleMigrationVersion(ctx, conn, baseline); err != nil {
+				return fmt.Errorf("recording baseline migration %d: %w", baseline, err)
 			}
+			currentVersion = baseline
 		}
 	}
 
 	for _, mf := range files {
-		var dirty bool
-		err := conn.QueryRow(ctx, `SELECT dirty FROM schema_migrations WHERE version = $1`, mf.version).Scan(&dirty)
-		if err == nil {
-			if dirty {
-				return fmt.Errorf("migration %d (%s) is dirty; fix manually before starting", mf.version, mf.name)
-			}
+		if mf.version <= currentVersion {
 			continue
 		}
 
@@ -91,16 +90,90 @@ func ApplyMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 			_ = tx.Rollback(ctx)
 			return fmt.Errorf("applying migration %d (%s): %w", mf.version, mf.name, execErr)
 		}
-		if _, recErr := tx.Exec(ctx, `INSERT INTO schema_migrations (version, dirty) VALUES ($1, FALSE) ON CONFLICT (version) DO UPDATE SET dirty = FALSE`, mf.version); recErr != nil {
+		if _, recErr := tx.Exec(ctx, `DELETE FROM schema_migrations`); recErr != nil {
+			_ = tx.Rollback(ctx)
+			return fmt.Errorf("clearing schema_migrations for %d: %w", mf.version, recErr)
+		}
+		if _, recErr := tx.Exec(ctx, `INSERT INTO schema_migrations (version, dirty) VALUES ($1, FALSE)`, mf.version); recErr != nil {
 			_ = tx.Rollback(ctx)
 			return fmt.Errorf("recording migration %d: %w", mf.version, recErr)
 		}
 		if commitErr := tx.Commit(ctx); commitErr != nil {
 			return fmt.Errorf("committing migration %d: %w", mf.version, commitErr)
 		}
+		currentVersion = mf.version
 		slog.Info("applied database migration", "version", mf.version, "file", mf.name)
 	}
 	return nil
+}
+
+type sqlQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+func readMigrationState(ctx context.Context, q sqlQuerier) (int64, error) {
+	rows, err := q.Query(ctx, `SELECT version, dirty FROM schema_migrations ORDER BY version DESC`)
+	if err != nil {
+		return 0, fmt.Errorf("reading schema_migrations: %w", err)
+	}
+	defer rows.Close()
+
+	var maxVer int64
+	for rows.Next() {
+		var v int64
+		var dirty bool
+		if err := rows.Scan(&v, &dirty); err != nil {
+			return 0, fmt.Errorf("scanning schema_migrations: %w", err)
+		}
+		if dirty {
+			return 0, fmt.Errorf("migration %d is dirty; fix manually before starting", v)
+		}
+		if v > maxVer {
+			maxVer = v
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("iterating schema_migrations: %w", err)
+	}
+	return maxVer, nil
+}
+
+func recordSingleMigrationVersion(ctx context.Context, q sqlQuerier, version int64) error {
+	if _, err := q.Exec(ctx, `DELETE FROM schema_migrations`); err != nil {
+		return err
+	}
+	_, err := q.Exec(ctx, `INSERT INTO schema_migrations (version, dirty) VALUES ($1, FALSE)`, version)
+	return err
+}
+
+// detectSchemaBaseline infers the highest migration already present when schema_migrations is empty
+// (for databases bootstrapped via raw psql before schema_migrations existed).
+func detectSchemaBaseline(ctx context.Context, q sqlQuerier) (int64, error) {
+	checks := []struct {
+		version int64
+		query   string
+	}{
+		{8, `SELECT to_regclass('public.idx_analyses_branch_created') IS NOT NULL`},
+		{7, `SELECT to_regclass('public.project_quality_profiles') IS NOT NULL`},
+		{6, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'components' AND column_name = 'duplicated_blocks')`},
+		{5, `SELECT to_regclass('public.notifications') IS NOT NULL`},
+		{4, `SELECT to_regclass('public.oauth_providers') IS NOT NULL`},
+		{3, `SELECT to_regclass('public.portfolios') IS NOT NULL`},
+		{2, `SELECT to_regclass('public.scm_integrations') IS NOT NULL`},
+		{1, `SELECT to_regclass('public.users') IS NOT NULL`},
+	}
+	for _, c := range checks {
+		var present bool
+		if err := q.QueryRow(ctx, c.query).Scan(&present); err != nil {
+			return 0, err
+		}
+		if present {
+			return c.version, nil
+		}
+	}
+	return 0, nil
 }
 
 func findMigrationsDir() string {
