@@ -21,6 +21,13 @@ import (
 
 func main() {
 	cfg := config.Load()
+	if cfg.AuthSecret == config.DefaultDevAuthSecret {
+		if cfg.Env == "production" {
+			slog.Error("AUTH_SECRET must be set to a unique random secret when UNDIE_ENV=production")
+			os.Exit(1)
+		}
+		slog.Warn("using default development AUTH_SECRET; set AUTH_SECRET before exposing publicly")
+	}
 	gcfg := buildGowokConfig(cfg)
 
 	rootCtx := context.Background()

@@ -4,7 +4,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-undie}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_pg_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before deploying}
       POSTGRES_DB: ${POSTGRES_DB:-undie}
     volumes:
       - undie_pgdata:/var/lib/postgresql/data
@@ -23,10 +23,12 @@ services:
     ports:
       - "${UNDIE_PORT:-9000}:9000"
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-undie}:${POSTGRES_PASSWORD:-change_me_pg_password}@postgres:5432/${POSTGRES_DB:-undie}?sslmode=disable
+      UNDIE_ENV: production
+      DATABASE_URL: postgres://${POSTGRES_USER:-undie}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before deploying}@postgres:5432/${POSTGRES_DB:-undie}?sslmode=disable
       HTTP_ADDR: ":9000"
-      AUTH_SECRET: ${AUTH_SECRET:-replace-with-a-long-random-secret}
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET before deploying}
       DEFAULT_ADMIN_PASSWORD: ${DEFAULT_ADMIN_PASSWORD:-admin}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:9000}
       CE_WORKERS: ${CE_WORKERS:-2}
 
 volumes:

@@ -161,10 +161,15 @@ func (s *Server) handleOAuthStart(ctx *web.Ctx) error {
 	redirectURI := strings.TrimSpace(ctx.Req().Query("redirect_uri"))
 	if redirectURI == "" {
 		scheme := "http"
-		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		proto := firstForwardedValue(r.Header.Get("X-Forwarded-Proto"))
+		if r.TLS != nil || strings.EqualFold(proto, "https") {
 			scheme = "https"
 		}
-		redirectURI = fmt.Sprintf("%s://%s/api/authentication/oauth/callback", scheme, r.Host)
+		host := firstForwardedValue(r.Header.Get("X-Forwarded-Host"))
+		if host == "" {
+			host = r.Host
+		}
+		redirectURI = fmt.Sprintf("%s://%s/api/authentication/oauth/callback", scheme, host)
 	}
 
 	verifier := ""
@@ -437,4 +442,12 @@ func lookupDotPath(m map[string]any, path string) (any, bool) {
 		curr = next
 	}
 	return curr, true
+}
+
+func firstForwardedValue(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	first, _, _ := strings.Cut(raw, ",")
+	return strings.TrimSpace(first)
 }

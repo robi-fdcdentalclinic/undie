@@ -81,6 +81,8 @@ Or run the server container directly against an existing PostgreSQL instance (`u
 docker run -d --name undie \
   -p 9000:9000 \
   -e DATABASE_URL="postgres://user:pass@host:5432/undie?sslmode=disable" \
-  -e AUTH_SECRET="replace-with-random-secret" \
+  -e AUTH_SECRET="$(openssl rand -hex 32)" \
   ghcr.io/robi-fdcdentalclinic/undie:latest
 ```
+
+When terminating HTTPS in front of Undie (Nginx, Caddy, Traefik, Cloudflare), forward `X-Forwarded-Proto: https` and `X-Forwarded-Host` so OAuth2/OIDC callbacks resolve your external HTTPS domain automatically.

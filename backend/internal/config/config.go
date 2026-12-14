@@ -6,8 +6,12 @@ import (
 	"strings"
 )
 
+// DefaultDevAuthSecret is used only when UNDIE_ENV is not production.
+const DefaultDevAuthSecret = "undie-dev-auth-secret-change-in-production"
+
 // Config holds runtime configuration for the server and compute engine.
 type Config struct {
+	Env              string
 	DatabaseURL      string
 	HTTPAddr         string
 	CEWorkers        int
@@ -42,10 +46,11 @@ func Load() Config {
 	otelLocal := strings.EqualFold(strings.TrimSpace(os.Getenv("OTEL_LOCAL_STDOUT")), "true")
 
 	return Config{
+		Env:              strings.ToLower(envOr("UNDIE_ENV", "development")),
 		DatabaseURL:      envOr("DATABASE_URL", "postgres://undie:undie_dev_password@localhost:5433/undie?sslmode=disable"),
 		HTTPAddr:         envOr("HTTP_ADDR", ":9000"),
 		CEWorkers:        workers,
-		AuthSecret:       envOr("AUTH_SECRET", "undie-dev-auth-secret-change-in-production"),
+		AuthSecret:       envOr("AUTH_SECRET", DefaultDevAuthSecret),
 		DefaultAdminPass: envOr("DEFAULT_ADMIN_PASSWORD", "admin"),
 		CORSOrigins:      origins,
 		StaticDir:        os.Getenv("STATIC_DIR"),

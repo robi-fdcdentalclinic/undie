@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/gowok/gowok"
 	"github.com/gowok/gowok/web"
@@ -30,17 +31,19 @@ const userCtxKey ctxKey = "auth_user"
 
 // Server exposes Undie REST APIs on top of gowok.Web.
 type Server struct {
-	store      *store.Store
-	ce         *ce.Engine
-	authSecret string
-	reqCount   atomic.Int64
+	store        *store.Store
+	ce           *ce.Engine
+	authSecret   string
+	reqCount     atomic.Int64
+	loginLimiter *loginLimiter
 }
 
 func NewServer(s *store.Store, engine *ce.Engine, authSecret string) *Server {
 	return &Server{
-		store:      s,
-		ce:         engine,
-		authSecret: authSecret,
+		store:        s,
+		ce:           engine,
+		authSecret:   authSecret,
+		loginLimiter: newLoginLimiter(10, 5*time.Minute),
 	}
 }
 

@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gowok/gowok/web"
@@ -17,11 +18,25 @@ func (s *Server) handleLogin(ctx *web.Ctx) error {
 		return nil
 	}
 
+	ip := clientIP(ctx.Req().ToHttp())
+	if retryAfter, allowed := s.loginLimiter.check(ip, req.Login); !allowed {
+		secs := int(retryAfter.Seconds())
+		if secs < 1 {
+			secs = 1
+		}
+		w := ctx.Res().ToHttp()
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		ctx.Res().Status(http.StatusTooManyRequests).JSON(map[string]any{"error": "too many failed login attempts; try again later"})
+		return nil
+	}
+
 	u, err := s.store.GetUserByLogin(ctx, req.Login)
 	if err != nil || !u.Active || !auth.CheckPassword(u.PasswordHash, req.Password) {
+		s.loginLimiter.recordFailure(ip, req.Login)
 		ctx.Res().Status(http.StatusUnauthorized).JSON(map[string]any{"error": "invalid credentials"})
 		return nil
 	}
+	s.loginLimiter.reset(ip, req.Login)
 
 	token, err := auth.SignSession(s.authSecret, auth.SessionClaims{
 		UserID: u.ID,

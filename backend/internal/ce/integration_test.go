@@ -590,4 +590,22 @@ func TestEndToEndPostgresAndComputeEngine(t *testing.T) {
 	if pwRec.Code != http.StatusOK {
 		t.Fatalf("change password failed: %d %s", pwRec.Code, pwRec.Body.String())
 	}
+
+	// Verify /api/authentication/login rate limits repeated bad passwords with HTTP 429.
+	for i := 0; i < 10; i++ {
+		badRec := httptest.NewRecorder()
+		badReq := httptest.NewRequest(http.MethodPost, "/api/authentication/login", bytes.NewBufferString(`{"login":"devuser","password":"wrong"}`))
+		badReq.RemoteAddr = "198.51.100.5:12345"
+		mux.ServeHTTP(badRec, badReq)
+		if badRec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 before limit at attempt %d, got %d", i, badRec.Code)
+		}
+	}
+	lockedRec := httptest.NewRecorder()
+	lockedReq := httptest.NewRequest(http.MethodPost, "/api/authentication/login", bytes.NewBufferString(`{"login":"devuser","password":"newdevpassword"}`))
+	lockedReq.RemoteAddr = "198.51.100.5:12345"
+	mux.ServeHTTP(lockedRec, lockedReq)
+	if lockedRec.Code != http.StatusTooManyRequests || lockedRec.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected 429 with Retry-After after 10 failures, got %d (%q)", lockedRec.Code, lockedRec.Header().Get("Retry-After"))
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ngamux/ngamux"
 )
@@ -48,5 +49,41 @@ func TestSystemStatusOpenAPIValidationAndAuthMiddleware(t *testing.T) {
 	mux.ServeHTTP(docsRec, docsReq)
 	if docsRec.Code != http.StatusOK || !strings.Contains(docsRec.Body.String(), "/api/openapi.json") {
 		t.Fatalf("expected Swagger UI HTML on /api/docs, got %d", docsRec.Code)
+	}
+}
+
+func TestLoginRateLimiterBlocksAndResets(t *testing.T) {
+	now := time.Now()
+	lim := newLoginLimiter(3, 5*time.Minute)
+	lim.nowFn = func() time.Time { return now }
+
+	for i := 0; i < 3; i++ {
+		if _, ok := lim.check("203.0.113.10", "admin"); !ok {
+			t.Fatalf("unexpected block at attempt %d", i)
+		}
+		lim.recordFailure("203.0.113.10", "admin")
+	}
+
+	retryAfter, ok := lim.check("203.0.113.10", "admin")
+	if ok || retryAfter <= 0 {
+		t.Fatalf("expected rate limit block with positive retryAfter, got ok=%v wait=%v", ok, retryAfter)
+	}
+	// Different IP stays unaffected.
+	if _, ok := lim.check("203.0.113.11", "admin"); !ok {
+		t.Fatalf("expected separate IP not blocked")
+	}
+
+	// Reset clears lock immediately; window expiration clears too.
+	lim.reset("203.0.113.10", "admin")
+	if _, ok := lim.check("203.0.113.10", "admin"); !ok {
+		t.Fatalf("expected reset to clear block")
+	}
+
+	for i := 0; i < 3; i++ {
+		lim.recordFailure("203.0.113.10", "admin")
+	}
+	now = now.Add(6 * time.Minute)
+	if _, ok := lim.check("203.0.113.10", "admin"); !ok {
+		t.Fatalf("expected expired window to unblock")
 	}
 }
