@@ -531,11 +531,63 @@ func TestEndToEndPostgresAndComputeEngine(t *testing.T) {
 		t.Fatalf("branch compare failed: %d %s", cmpRec.Code, cmpRec.Body.String())
 	}
 
+	// Verify stored source SHA-256 hashes endpoint and pruned completed task payload.
+	hashRec := httptest.NewRecorder()
+	hashReq := httptest.NewRequest(http.MethodGet, "/api/components/hashes?project=e2e-proj&branch=feat/gz", nil)
+	hashReq.Header.Set("Authorization", "Bearer "+loginResp.Token)
+	mux.ServeHTTP(hashRec, hashReq)
+	if hashRec.Code != http.StatusOK || !strings.Contains(hashRec.Body.String(), `"cmd/app.go"`) {
+		t.Fatalf("component hashes failed: %d %s", hashRec.Code, hashRec.Body.String())
+	}
+	var payloadSize int
+	if err := pool.QueryRow(ctx, `SELECT LENGTH(payload::text) FROM ce_tasks WHERE id = $1::uuid`, gzSubmit.Task.ID).Scan(&payloadSize); err != nil || payloadSize > 4 {
+		t.Fatalf("expected pruned task payload '{}', got len=%d err=%v", payloadSize, err)
+	}
+
 	delBrReq := httptest.NewRequest(http.MethodPost, "/api/project_branches/delete", bytes.NewBufferString(`{"project":"e2e-proj","branch":"feat/gz"}`))
 	delBrReq.Header.Set("Authorization", "Bearer "+loginResp.Token)
 	delBrRec := httptest.NewRecorder()
 	mux.ServeHTTP(delBrRec, delBrReq)
 	if delBrRec.Code != http.StatusOK {
 		t.Fatalf("delete branch failed: %d %s", delBrRec.Code, delBrRec.Body.String())
+	}
+
+	// Verify Quality Profile inheritance, export/import, and per-project assignment.
+	impRec := httptest.NewRecorder()
+	impReq := httptest.NewRequest(http.MethodPost, "/api/qualityprofiles/import", bytes.NewBufferString(`{"name":"Corp Go","language":"go","parentName":"Undie way","rules":[{"ruleKey":"custom:rule","active":true,"severityOverride":"BLOCKER"}]}`))
+	impReq.Header.Set("Authorization", "Bearer "+loginResp.Token)
+	mux.ServeHTTP(impRec, impReq)
+	if impRec.Code != http.StatusCreated {
+		t.Fatalf("profile import failed: %d %s", impRec.Code, impRec.Body.String())
+	}
+	var impResp struct {
+		Profile domain.QualityProfile `json:"profile"`
+	}
+	_ = json.Unmarshal(impRec.Body.Bytes(), &impResp)
+
+	expProfRec := httptest.NewRecorder()
+	mux.ServeHTTP(expProfRec, httptest.NewRequest(http.MethodGet, "/api/qualityprofiles/export?profileId="+impResp.Profile.ID, nil))
+	if expProfRec.Code != http.StatusOK || !strings.Contains(expProfRec.Body.String(), `"custom:rule"`) {
+		t.Fatalf("profile export failed: %d %s", expProfRec.Code, expProfRec.Body.String())
+	}
+
+	selProfRec := httptest.NewRecorder()
+	selProfReq := httptest.NewRequest(http.MethodPost, "/api/qualityprofiles/select", bytes.NewBufferString(`{"project":"e2e-proj","language":"go","profileId":"`+impResp.Profile.ID+`"}`))
+	selProfReq.Header.Set("Authorization", "Bearer "+loginResp.Token)
+	mux.ServeHTTP(selProfRec, selProfReq)
+	if selProfRec.Code != http.StatusOK {
+		t.Fatalf("project profile assign failed: %d %s", selProfRec.Code, selProfRec.Body.String())
+	}
+
+	// Verify devuser password change and SSO group sync.
+	if err := st.SyncUserGroupsByName(ctx, devLoginResp.Token[:0]+func() string { u, _ := st.GetUserByLogin(ctx, "devuser"); return u.ID }(), []string{"platform-eng"}); err != nil {
+		t.Fatalf("SyncUserGroupsByName failed: %v", err)
+	}
+	pwRec := httptest.NewRecorder()
+	pwReq := httptest.NewRequest(http.MethodPost, "/api/authentication/change_password", bytes.NewBufferString(`{"currentPassword":"devpassword","newPassword":"newdevpassword"}`))
+	pwReq.Header.Set("Authorization", "Bearer "+devLoginResp.Token)
+	mux.ServeHTTP(pwRec, pwReq)
+	if pwRec.Code != http.StatusOK {
+		t.Fatalf("change password failed: %d %s", pwRec.Code, pwRec.Body.String())
 	}
 }

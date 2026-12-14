@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -55,6 +57,7 @@ func main() {
 	annotations := flag.Bool("annotations", true, "Emit GitHub Actions workflow annotations when running in GitHub Actions")
 	configPath := flag.String("config", "", "Path to .undie.yaml config file (auto-detected if present)")
 	exclude := flag.String("exclude", "", "Comma-separated path/glob patterns to exclude from scan")
+	fullUpload := flag.Bool("full", false, "Upload all source file contents instead of skipping unchanged SHA-256 hashes")
 	flag.Parse()
 
 	setFlags := map[string]bool{}
@@ -242,6 +245,20 @@ func main() {
 
 	allIssues = filterExcludedIssues(allIssues, excludePatterns)
 
+	base := strings.TrimRight(*serverURL, "/")
+	client := &http.Client{Timeout: 60 * time.Second}
+	skippedBodies := 0
+	if !*fullUpload && len(files) > 0 {
+		if remoteHashes := fetchRemoteHashes(client, base, strings.TrimSpace(*token), ci.ProjectKey, ci.Branch); len(remoteHashes) > 0 {
+			for i := range files {
+				if files[i].ContentHash != "" && remoteHashes[files[i].Path] == files[i].ContentHash {
+					files[i].Content = ""
+					skippedBodies++
+				}
+			}
+		}
+	}
+
 	metrics := map[string]float64{}
 	if *coverage >= 0 {
 		metrics["coverage"] = *coverage
@@ -276,7 +293,6 @@ func main() {
 	}
 	_ = gzw.Close()
 
-	base := strings.TrimRight(*serverURL, "/")
 	req, err := http.NewRequest(http.MethodPost, base+"/api/ce/submit", &gzBuf)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error creating request: %v\n", err)
@@ -286,7 +302,6 @@ func main() {
 	req.Header.Set("Content-Encoding", "gzip")
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(*token))
 
-	client := &http.Client{Timeout: 60 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error submitting report: %v\n", err)
@@ -309,7 +324,7 @@ func main() {
 	}
 
 	projectURL := fmt.Sprintf("%s/project/%s", base, url.PathEscape(payload.ProjectKey))
-	fmt.Printf("Submitted %d files and %d issues -> CE Task %s\n", len(files), len(allIssues), submitResp.Task.ID)
+	fmt.Printf("Submitted %d files (%d unchanged bodies skipped) and %d issues -> CE Task %s\n", len(files), skippedBodies, len(allIssues), submitResp.Task.ID)
 	if !*wait {
 		if err := writeGitHubOutputs(os.Getenv("GITHUB_OUTPUT"), "PENDING", submitResp.Task.ID, projectURL); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: failed writing GITHUB_OUTPUT: %v\n", err)
@@ -550,6 +565,7 @@ func collectSourceFiles(root string, collectBlame bool, excludePatterns []string
 		}
 
 		content := string(raw)
+		sum := sha256.Sum256(raw)
 		var lineAuthors map[int]string
 		if hasGit {
 			lineAuthors = report.CollectGitBlame(absRoot, rel)
@@ -558,6 +574,7 @@ func collectSourceFiles(root string, collectBlame bool, excludePatterns []string
 			Path:        rel,
 			Language:    lang,
 			Content:     content,
+			ContentHash: hex.EncodeToString(sum[:]),
 			Lines:       strings.Count(content, "\n") + 1,
 			Complexity:  report.ComputeComplexity(content, lang),
 			LineAuthors: lineAuthors,
@@ -572,4 +589,15 @@ func envOr(k, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func fetchRemoteHashes(client *http.Client, base, token, projectKey, branch string) map[string]string {
+	var out struct {
+		Hashes map[string]string `json:"hashes"`
+	}
+	u := fmt.Sprintf("%s/api/components/hashes?project=%s&branch=%s", base, url.QueryEscape(strings.TrimSpace(projectKey)), url.QueryEscape(strings.TrimSpace(branch)))
+	if err := getJSONWithToken(client, u, token, &out); err != nil {
+		return nil
+	}
+	return out.Hashes
 }

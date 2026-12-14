@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/undie/undie/internal/domain"
 )
@@ -72,6 +73,34 @@ func (s *Store) CreateGroup(ctx context.Context, name, description string) (*dom
 	}
 	g.Members = []string{}
 	return &g, nil
+}
+
+// SyncUserGroupsByName ensures IdP-reported groups exist and adds the user to each.
+func (s *Store) SyncUserGroupsByName(ctx context.Context, userID string, groupNames []string) error {
+	for _, raw := range groupNames {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		var gid string
+		err := s.pool.QueryRow(ctx, `
+			INSERT INTO user_groups (name, description)
+			VALUES ($1, 'Synced from SSO')
+			ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+			RETURNING id::text
+		`, name).Scan(&gid)
+		if err != nil {
+			return mapErr(err)
+		}
+		if _, err := s.pool.Exec(ctx, `
+			INSERT INTO user_group_members (group_id, user_id)
+			VALUES ($1::uuid, $2::uuid)
+			ON CONFLICT DO NOTHING
+		`, gid, userID); err != nil {
+			return mapErr(err)
+		}
+	}
+	return nil
 }
 
 func (s *Store) DeleteGroup(ctx context.Context, name string) error {

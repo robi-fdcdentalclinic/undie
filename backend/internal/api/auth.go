@@ -34,18 +34,46 @@ func (s *Server) handleLogin(ctx *web.Ctx) error {
 	}
 
 	ctx.Res().JSON(map[string]any{
-		"token": token,
-		"user":  u,
+		"token":                  token,
+		"user":                   u,
+		"defaultPasswordWarning": u.Login == "admin" && auth.CheckPassword(u.PasswordHash, "admin"),
 	})
 	return nil
 }
 
 func (s *Server) handleValidateAuth(ctx *web.Ctx) error {
 	u := currentUser(ctx)
+	warn := u != nil && u.Login == "admin" && auth.CheckPassword(u.PasswordHash, "admin")
 	ctx.Res().JSON(map[string]any{
-		"valid": u != nil,
-		"user":  u,
+		"valid":                  u != nil,
+		"user":                   u,
+		"defaultPasswordWarning": warn,
 	})
+	return nil
+}
+
+func (s *Server) handleChangePassword(ctx *web.Ctx) error {
+	u := currentUser(ctx)
+	var req struct {
+		CurrentPassword string `json:"currentPassword" validate:"required"`
+		NewPassword     string `json:"newPassword" validate:"required,min=6"`
+	}
+	if !validateJSON(ctx, &req) {
+		return nil
+	}
+	if !auth.CheckPassword(u.PasswordHash, req.CurrentPassword) {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "current password is incorrect"})
+		return nil
+	}
+	hash, err := auth.HashPassword(req.NewPassword)
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	if err := s.store.UpdateUserPassword(ctx, u.ID, hash); err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	s.store.RecordAudit(ctx, u.Login, "user.change_password", "user", u.Login, nil)
+	ctx.Res().JSON(map[string]any{"updated": true})
 	return nil
 }
 

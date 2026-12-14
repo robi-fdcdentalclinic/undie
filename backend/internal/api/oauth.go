@@ -71,6 +71,7 @@ func (s *Server) handleAdminSaveOAuthProvider(ctx *web.Ctx) error {
 		EmailField     string `json:"emailField" mod:"trim"`
 		RoleField      string `json:"roleField" mod:"trim"`
 		AdminRoleValue string `json:"adminRoleValue" mod:"trim"`
+		GroupsField    string `json:"groupsField" mod:"trim"`
 		UsePKCE        bool   `json:"usePkce"`
 		Enabled        bool   `json:"enabled"`
 	}
@@ -112,6 +113,7 @@ func (s *Server) handleAdminSaveOAuthProvider(ctx *web.Ctx) error {
 		EmailField:     strings.TrimSpace(req.EmailField),
 		RoleField:      strings.TrimSpace(req.RoleField),
 		AdminRoleValue: strings.TrimSpace(req.AdminRoleValue),
+		GroupsField:    strings.TrimSpace(req.GroupsField),
 		UsePKCE:        req.UsePKCE,
 		Enabled:        req.Enabled,
 	})
@@ -265,6 +267,11 @@ func (s *Server) handleOAuthCallback(ctx *web.Ctx) error {
 		ctx.Res().Status(http.StatusForbidden).JSON(map[string]any{"error": "user account disabled"})
 		return nil
 	}
+	if prov.GroupsField != "" {
+		if groups := extractClaimStrings(profile, prov.GroupsField); len(groups) > 0 {
+			_ = s.store.SyncUserGroupsByName(ctx, u.ID, groups)
+		}
+	}
 
 	sessionToken, err := auth.SignSession(s.authSecret, auth.SessionClaims{
 		UserID: u.ID,
@@ -370,6 +377,32 @@ func extractClaimString(m map[string]any, keys ...string) string {
 		}
 	}
 	return ""
+}
+
+func extractClaimStrings(m map[string]any, path string) []string {
+	v, ok := lookupDotPath(m, strings.TrimSpace(path))
+	if !ok || v == nil {
+		return nil
+	}
+	switch val := v.(type) {
+	case string:
+		var out []string
+		for _, part := range strings.Split(val, ",") {
+			if s := strings.TrimSpace(part); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(val))
+		for _, item := range val {
+			if s := strings.TrimSpace(fmt.Sprint(item)); s != "" && s != "<nil>" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 func hasClaimValue(m map[string]any, path, target string) bool {

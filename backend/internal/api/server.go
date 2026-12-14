@@ -62,6 +62,7 @@ func (s *Server) RegisterRoutes(mux *ngamux.HttpServeMux) {
 	// Public / Auth endpoints
 	apiGroup.Post("/authentication/login", gowok.Web.Handler.Handler(s.handleLogin))
 	apiGroup.Get("/authentication/validate", gowok.Web.Handler.Handler(s.handleValidateAuth), s.requireAuth)
+	apiGroup.Post("/authentication/change_password", gowok.Web.Handler.Handler(s.handleChangePassword), s.requireAuth)
 	apiGroup.Get("/authentication/oauth/providers", gowok.Web.Handler.Handler(s.handleListPublicOAuthProviders))
 	apiGroup.Get("/authentication/oauth/start", gowok.Web.Handler.Handler(s.handleOAuthStart))
 	apiGroup.Get("/authentication/oauth/callback", gowok.Web.Handler.Handler(s.handleOAuthCallback))
@@ -106,6 +107,7 @@ func (s *Server) RegisterRoutes(mux *ngamux.HttpServeMux) {
 	apiGroup.Post("/project_branches/delete", gowok.Web.Handler.Handler(s.handleDeleteBranch), s.requireAuth)
 	apiGroup.Get("/project_branches/compare", gowok.Web.Handler.Handler(s.handleCompareBranches), s.optionalAuth)
 	apiGroup.Get("/components/tree", gowok.Web.Handler.Handler(s.handleComponentTree), s.optionalAuth)
+	apiGroup.Get("/components/hashes", gowok.Web.Handler.Handler(s.handleComponentHashes), s.optionalAuth)
 	apiGroup.Get("/sources/show", gowok.Web.Handler.Handler(s.handleSourceShow), s.optionalAuth)
 	apiGroup.Get("/measures/component", gowok.Web.Handler.Handler(s.handleMeasuresComponent), s.optionalAuth)
 	apiGroup.Get("/measures/history", gowok.Web.Handler.Handler(s.handleMeasuresHistory), s.optionalAuth)
@@ -149,6 +151,10 @@ func (s *Server) RegisterRoutes(mux *ngamux.HttpServeMux) {
 	apiGroup.Post("/qualityprofiles/set_default", gowok.Web.Handler.Handler(s.handleSetDefaultProfile), s.requirePolicy("qualityprofiles", policy.ActionUpdate))
 	apiGroup.Post("/qualityprofiles/activate_rule", gowok.Web.Handler.Handler(s.handleActivateProfileRule), s.requirePolicy("qualityprofiles", policy.ActionUpdate))
 	apiGroup.Post("/qualityprofiles/deactivate_rule", gowok.Web.Handler.Handler(s.handleDeactivateProfileRule), s.requirePolicy("qualityprofiles", policy.ActionUpdate))
+	apiGroup.Get("/qualityprofiles/export", gowok.Web.Handler.Handler(s.handleExportProfile), s.optionalAuth)
+	apiGroup.Post("/qualityprofiles/import", gowok.Web.Handler.Handler(s.handleImportProfile), s.requirePolicy("qualityprofiles", policy.ActionCreate))
+	apiGroup.Get("/qualityprofiles/project", gowok.Web.Handler.Handler(s.handleListProjectProfiles), s.optionalAuth)
+	apiGroup.Post("/qualityprofiles/select", gowok.Web.Handler.Handler(s.handleSelectProjectProfile), s.requireAuth)
 
 	// Webhooks & SCM PR Decoration
 	apiGroup.Get("/webhooks/list", gowok.Web.Handler.Handler(s.handleListWebhooks), s.requireAuth)

@@ -224,7 +224,7 @@ func (e *Engine) executeTask(ctx context.Context, task *domain.CETask) error {
 		}
 	}
 
-	profileRules, err := e.store.GetDefaultProfileRuleMap(ctx)
+	profileRules, err := e.store.GetEffectiveProfileRuleMapForProject(ctx, project.ID)
 	if err != nil {
 		return fmt.Errorf("loading profile rules: %w", err)
 	}
@@ -307,18 +307,24 @@ func (e *Engine) executeTask(ctx context.Context, task *domain.CETask) error {
 		if len(f.DuplicatedBlocks) == 0 {
 			dupBlocksJSON = []byte("[]")
 		}
+		contentHash := strings.TrimSpace(f.ContentHash)
+		if contentHash == "" && f.Content != "" {
+			sum := sha256.Sum256([]byte(f.Content))
+			contentHash = hex.EncodeToString(sum[:])
+		}
 
 		compKey := project.Key + ":" + cleanPath
 		var compID string
 		err := tx.QueryRow(ctx, `
 			INSERT INTO components (
-				project_id, branch_id, key, path, name, qualifier, language, source_text, lines_count,
+				project_id, branch_id, key, path, name, qualifier, language, source_text, source_sha256, lines_count,
 				covered_lines, uncovered_lines, duplicated_lines, duplicated_blocks, updated_at
 			)
-			VALUES ($1::uuid, $2::uuid, $3, $4, $5, 'FIL', $6, $7, $8, $9, $10, $11, $12, NOW())
+			VALUES ($1::uuid, $2::uuid, $3, $4, $5, 'FIL', $6, $7, $8, $9, $10, $11, $12, $13, NOW())
 			ON CONFLICT (branch_id, key) DO UPDATE SET
 				language = EXCLUDED.language,
 				source_text = CASE WHEN EXCLUDED.source_text <> '' THEN EXCLUDED.source_text ELSE components.source_text END,
+				source_sha256 = CASE WHEN EXCLUDED.source_sha256 <> '' THEN EXCLUDED.source_sha256 ELSE components.source_sha256 END,
 				lines_count = CASE WHEN EXCLUDED.lines_count > 0 THEN EXCLUDED.lines_count ELSE components.lines_count END,
 				covered_lines = EXCLUDED.covered_lines,
 				uncovered_lines = EXCLUDED.uncovered_lines,
@@ -326,7 +332,7 @@ func (e *Engine) executeTask(ctx context.Context, task *domain.CETask) error {
 				duplicated_blocks = EXCLUDED.duplicated_blocks,
 				updated_at = NOW()
 			RETURNING id::text
-		`, project.ID, branch.ID, compKey, cleanPath, filepath.Base(cleanPath), lang, f.Content, linesCount,
+		`, project.ID, branch.ID, compKey, cleanPath, filepath.Base(cleanPath), lang, f.Content, contentHash, linesCount,
 			covLines, uncovLines, dupLines, dupBlocksJSON).Scan(&compID)
 		if err != nil {
 			return fmt.Errorf("upserting component %s: %w", cleanPath, err)

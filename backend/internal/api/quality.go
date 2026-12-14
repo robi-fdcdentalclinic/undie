@@ -221,18 +221,83 @@ func (s *Server) handleListProfileRules(ctx *web.Ctx) error {
 
 func (s *Server) handleCreateProfile(ctx *web.Ctx) error {
 	var req struct {
-		Name     string `json:"name" mod:"trim" validate:"required"`
-		Language string `json:"language" mod:"trim" validate:"required"`
+		Name     string  `json:"name" mod:"trim" validate:"required"`
+		Language string  `json:"language" mod:"trim" validate:"required"`
+		ParentID *string `json:"parentId"`
 	}
 	if !validateJSON(ctx, &req) {
 		return nil
 	}
-	p, err := s.store.CreateQualityProfile(ctx, req.Name, req.Language)
+	p, err := s.store.CreateQualityProfile(ctx, req.Name, req.Language, req.ParentID)
 	if err != nil {
 		return writeDomainErr(ctx, err)
 	}
 	invalidateCache(ctx, "profiles:all")
 	ctx.Res().Status(http.StatusCreated).JSON(map[string]any{"profile": p})
+	return nil
+}
+
+func (s *Server) handleExportProfile(ctx *web.Ctx) error {
+	id := strings.TrimSpace(ctx.Req().Query("profileId"))
+	if id == "" {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "profileId is required"})
+		return nil
+	}
+	exp, err := s.store.ExportQualityProfile(ctx, id)
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	ctx.Res().JSON(exp)
+	return nil
+}
+
+func (s *Server) handleImportProfile(ctx *web.Ctx) error {
+	var req domain.QualityProfileExport
+	if !validateJSON(ctx, &req) {
+		return nil
+	}
+	p, err := s.store.ImportQualityProfile(ctx, req)
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	invalidateCache(ctx, "profiles:all")
+	ctx.Res().Status(http.StatusCreated).JSON(map[string]any{"profile": p})
+	return nil
+}
+
+func (s *Server) handleListProjectProfiles(ctx *web.Ctx) error {
+	key := strings.TrimSpace(ctx.Req().Query("project"))
+	if key == "" {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "project is required"})
+		return nil
+	}
+	if !s.checkProjectAccess(ctx, key, "browse") {
+		return nil
+	}
+	items, err := s.store.ListProjectQualityProfiles(ctx, key)
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	ctx.Res().JSON(map[string]any{"assignments": items})
+	return nil
+}
+
+func (s *Server) handleSelectProjectProfile(ctx *web.Ctx) error {
+	var req struct {
+		Project   string `json:"project" mod:"trim" validate:"required"`
+		Language  string `json:"language" mod:"trim" validate:"required"`
+		ProfileID string `json:"profileId" mod:"trim"`
+	}
+	if !validateJSON(ctx, &req) {
+		return nil
+	}
+	if !s.checkProjectAccess(ctx, req.Project, "admin") {
+		return nil
+	}
+	if err := s.store.AssignProjectQualityProfile(ctx, req.Project, req.Language, req.ProfileID); err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	ctx.Res().JSON(map[string]any{"updated": true})
 	return nil
 }
 

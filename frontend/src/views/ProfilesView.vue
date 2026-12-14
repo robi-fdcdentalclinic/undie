@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Plus } from 'lucide-vue-next'
-import { apiGet, apiPost } from '../api/client'
+import { Download, Plus, Upload } from 'lucide-vue-next'
+import { apiGet, apiPost, downloadWithAuth } from '../api/client'
 import { authState } from '../stores/auth'
 import { notify } from '../stores/toast'
 import type { ProfileRule, QualityProfile, Rule } from '../types'
@@ -21,6 +21,39 @@ const allRules = ref<Rule[]>([])
 const ruleFilter = ref('')
 const activateKey = ref('')
 const activateSeverity = ref('')
+const importInput = ref<HTMLInputElement | null>(null)
+
+async function exportSelected() {
+  if (!selected.value) return
+  try {
+    await downloadWithAuth(
+      `/api/qualityprofiles/export?profileId=${encodeURIComponent(selected.value.id)}`,
+      `${selected.value.name.toLowerCase().replace(/\s+/g, '-')}-${selected.value.language}.json`,
+    )
+  } catch (e: any) {
+    notify(e.message || 'Export failed', 'destructive')
+  }
+}
+
+async function importProfileFile(ev: Event) {
+  if (!authState.user) {
+    authState.loginModalOpen = true
+    return
+  }
+  const file = (ev.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  try {
+    const parsed = JSON.parse(await file.text())
+    const res = await apiPost<{ profile: QualityProfile }>('/api/qualityprofiles/import', parsed)
+    notify(`Imported profile "${res.profile.name}" (${res.profile.language})`)
+    await load()
+    await selectProfile(res.profile)
+  } catch (e: any) {
+    notify(e.message || 'Invalid profile JSON', 'destructive')
+  } finally {
+    if (importInput.value) importInput.value.value = ''
+  }
+}
 
 const filteredRules = computed(() => {
   const q = ruleFilter.value.trim().toLowerCase()
@@ -114,10 +147,17 @@ onMounted(load)
         <h1 class="text-2xl font-bold tracking-tight">Quality Profiles</h1>
         <p class="text-sm text-muted-foreground">Configure active rules and severity overrides applied by the Compute Engine per language.</p>
       </div>
-      <Button @click="router.push('/profiles/new')">
-        <Plus class="h-4 w-4" />
-        New Profile
-      </Button>
+      <div class="flex items-center gap-2">
+        <input ref="importInput" type="file" accept=".json" class="hidden" @change="importProfileFile" />
+        <Button variant="outline" @click="importInput?.click()">
+          <Upload class="h-4 w-4" />
+          Import JSON
+        </Button>
+        <Button @click="router.push('/profiles/new')">
+          <Plus class="h-4 w-4" />
+          New Profile
+        </Button>
+      </div>
     </div>
 
     <div class="grid gap-6 lg:grid-cols-12">
@@ -135,6 +175,7 @@ onMounted(load)
                 <span>{{ p.name }}</span>
                 <Badge variant="secondary" class="font-mono text-[10px] uppercase">{{ p.language }}</Badge>
                 <Badge v-if="p.isDefault" variant="success" class="text-[10px]">Default</Badge>
+                <Badge v-if="p.parentName" variant="outline" class="text-[10px]">extends {{ p.parentName }}</Badge>
               </div>
               <div class="text-xs font-normal text-muted-foreground">{{ p.activeRules }} explicit rules</div>
             </div>
@@ -147,7 +188,18 @@ onMounted(load)
 
       <div class="space-y-4 lg:col-span-8">
         <Card v-if="selected" class="space-y-4 p-5">
-          <h2 class="text-lg font-semibold">{{ selected.name }} ({{ selected.language }})</h2>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-lg font-semibold">{{ selected.name }} ({{ selected.language }})</h2>
+              <p v-if="selected.parentName" class="text-xs text-muted-foreground">
+                Inherits rules from <span class="font-medium text-foreground">{{ selected.parentName }}</span>
+              </p>
+            </div>
+            <Button variant="outline" size="xs" @click="exportSelected">
+              <Download class="h-3.5 w-3.5" />
+              Export JSON
+            </Button>
+          </div>
 
           <div class="space-y-2 rounded-lg border border-border bg-muted/40 p-3">
             <Input v-model="ruleFilter" placeholder="Filter rules by key or title..." class="h-8 text-xs" />

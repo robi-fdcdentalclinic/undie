@@ -22,7 +22,9 @@ import type {
   ProjectBranch,
   ProjectGroupPermission,
   ProjectPermission,
+  ProjectQualityProfileAssignment,
   QualityGate,
+  QualityProfile,
   Rule,
 } from '../types'
 import QualityGateBadge from '../components/QualityGateBadge.vue'
@@ -75,6 +77,8 @@ const history = ref<MeasureHistoryPoint[]>([])
 const compareTarget = ref('')
 const comparison = ref<BranchComparison | null>(null)
 const qualityGates = ref<QualityGate[]>([])
+const allProfiles = ref<QualityProfile[]>([])
+const projectProfiles = ref<ProjectQualityProfileAssignment[]>([])
 const newCodeForm = ref({ type: 'PREVIOUS_VERSION', value: '' })
 const sseConnected = ref(false)
 const showScan = ref(false)
@@ -425,6 +429,16 @@ async function loadActivity() {
 }
 
 async function loadPermissions() {
+  try {
+    const [pRes, aRes] = await Promise.all([
+      apiGet<{ profiles: QualityProfile[] }>('/api/qualityprofiles/search'),
+      apiGet<{ assignments: ProjectQualityProfileAssignment[] }>(`/api/qualityprofiles/project?project=${encodeURIComponent(projectKey.value)}`),
+    ])
+    allProfiles.value = pRes.profiles || []
+    projectProfiles.value = aRes.assignments || []
+  } catch {
+    // ignore
+  }
   if (!authState.user) return
   try {
     const [uRes, gRes] = await Promise.all([
@@ -437,6 +451,17 @@ async function loadPermissions() {
     permissions.value = []
     groupPermissions.value = []
   }
+}
+
+async function assignProjectProfile(language: string, profileId: string) {
+  await runProjectAction(async () => {
+    await apiPost('/api/qualityprofiles/select', {
+      project: projectKey.value,
+      language,
+      profileId,
+    })
+    await loadPermissions()
+  }, `Updated ${language.toUpperCase()} Quality Profile`)
 }
 
 async function addGroupPermission() {
@@ -1183,6 +1208,26 @@ onBeforeUnmount(() => {
               </tr>
             </tbody>
           </table>
+        </div>
+
+        <div class="border-t border-border pt-4 space-y-2">
+          <div class="text-xs font-semibold">Language Quality Profiles</div>
+          <p class="text-xs text-muted-foreground">Override which Quality Profile applies to each language on this project.</p>
+          <div class="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">
+            <div v-for="lang in ['go', 'ts', 'js', 'py', 'generic']" :key="lang" class="space-y-1">
+              <label class="font-mono text-[11px] font-semibold uppercase text-muted-foreground">{{ lang }}</label>
+              <select
+                :value="projectProfiles.find((a) => a.language === lang)?.profileId || ''"
+                class="h-8 w-full rounded-md border border-input bg-card px-2 text-xs shadow-2xs"
+                @change="assignProjectProfile(lang, ($event.target as HTMLSelectElement).value)"
+              >
+                <option value="">Default (Undie way)</option>
+                <option v-for="p in allProfiles.filter((item) => item.language === lang)" :key="p.id" :value="p.id">
+                  {{ p.name }}
+                </option>
+              </select>
+            </div>
+          </div>
         </div>
 
         <div class="border-t border-border pt-3 text-xs text-muted-foreground">

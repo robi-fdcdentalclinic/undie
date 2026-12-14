@@ -37,6 +37,9 @@ const route = useRoute()
 const router = useRouter()
 const loginForm = ref({ login: 'admin', password: '' })
 const loginErr = ref('')
+const pwModalOpen = ref(false)
+const pwForm = ref({ currentPassword: '', newPassword: '' })
+const pwErr = ref('')
 
 const mobileNavOpen = ref(false)
 const scanModalOpen = ref(false)
@@ -161,6 +164,19 @@ async function handleLogin() {
     await loadNotifications()
   } catch (e: any) {
     loginErr.value = e.message || 'Sign in failed'
+  }
+}
+
+async function handleChangePassword() {
+  pwErr.value = ''
+  try {
+    await apiPost('/api/authentication/change_password', pwForm.value)
+    authState.defaultPasswordWarning = false
+    pwModalOpen.value = false
+    pwForm.value = { currentPassword: '', newPassword: '' }
+    notify('Password updated')
+  } catch (e: any) {
+    pwErr.value = e.message || 'Failed to update password'
   }
 }
 
@@ -351,6 +367,19 @@ onBeforeUnmount(() => {
       </aside>
     </div>
 
+    <!-- Default Admin Password Guardrail -->
+    <div
+      v-if="authState.user && authState.defaultPasswordWarning"
+      class="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-800 dark:text-amber-300 sm:px-6"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span>
+          Security warning: the bootstrap <strong>admin</strong> account is still using the default password.
+        </span>
+        <Button size="xs" variant="outline" @click="pwModalOpen = true">Change Password</Button>
+      </div>
+    </div>
+
     <!-- Main Content -->
     <main class="w-full flex-1 px-4 py-6 sm:px-6 lg:px-8">
       <RouterView />
@@ -425,6 +454,31 @@ onBeforeUnmount(() => {
 
     <!-- Scan Wizard -->
     <QuickScanModal :open="scanModalOpen" @update:open="scanModalOpen = $event" @submitted="onScanSubmitted" />
+
+    <!-- Change Password Dialog -->
+    <Dialog
+      :open="pwModalOpen"
+      title="Update Password"
+      description="Replace the default bootstrap admin password with a strong password (minimum 6 characters)."
+      max-width-class="max-w-sm"
+      @update:open="pwModalOpen = $event"
+    >
+      <form class="space-y-3" @submit.prevent="handleChangePassword">
+        <Alert v-if="pwErr" variant="destructive">{{ pwErr }}</Alert>
+        <div>
+          <label class="text-xs font-medium">Current Password</label>
+          <Input v-model="pwForm.currentPassword" type="password" required class="mt-1" />
+        </div>
+        <div>
+          <label class="text-xs font-medium">New Password</label>
+          <Input v-model="pwForm.newPassword" type="password" minlength="6" required class="mt-1" />
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="outline" @click="pwModalOpen = false">Cancel</Button>
+          <Button type="submit">Update Password</Button>
+        </div>
+      </form>
+    </Dialog>
 
     <!-- Sign In Dialog -->
     <Dialog

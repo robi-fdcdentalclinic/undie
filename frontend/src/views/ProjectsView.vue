@@ -153,15 +153,30 @@ onMounted(loadProjects)
 
     <div v-if="loading" class="py-12 text-center text-sm text-muted-foreground">Loading projects...</div>
 
-    <Card v-else-if="projects.length === 0" class="border-dashed p-12 text-center shadow-none">
-      <FolderGit2 class="mx-auto h-10 w-10 text-muted-foreground" />
-      <h3 class="mt-3 text-base font-semibold">No projects yet</h3>
-      <p class="mt-1 text-sm text-muted-foreground">
-        Upload a SARIF report or generate a one-line CLI scan command to get started.
-      </p>
-      <div class="mt-4 flex justify-center gap-2">
-        <Button @click="showScan = true">Scan Your First Project</Button>
-        <Button variant="outline" @click="router.push('/projects/new')">Create Empty Project</Button>
+    <Card v-else-if="projects.length === 0" class="border-dashed p-8 shadow-none sm:p-10">
+      <div class="mx-auto max-w-2xl text-center">
+        <FolderGit2 class="mx-auto h-10 w-10 text-muted-foreground" />
+        <h3 class="mt-3 text-lg font-semibold">Connect your first repository</h3>
+        <p class="mt-1 text-sm text-muted-foreground">
+          Choose how you want to feed SARIF findings, coverage, and source metrics into Undie.
+        </p>
+      </div>
+      <div class="mx-auto mt-6 grid max-w-3xl gap-3 sm:grid-cols-3 text-left text-xs">
+        <div class="rounded-lg border border-border bg-muted/30 p-4 space-y-2">
+          <div class="font-semibold text-sm">1. GitHub Actions</div>
+          <p class="text-muted-foreground">Run <code>undie-scanner</code> automatically on pushes and PRs with Quality Gate summaries.</p>
+          <Button size="xs" @click="showScan = true">Get Workflow YAML</Button>
+        </div>
+        <div class="rounded-lg border border-border bg-muted/30 p-4 space-y-2">
+          <div class="font-semibold text-sm">2. CLI or SARIF Upload</div>
+          <p class="text-muted-foreground">Run locally with <code>.undie.yaml</code> or drag-and-drop a SARIF 2.1.0 report directly.</p>
+          <Button size="xs" variant="outline" @click="showScan = true">Open Scan Wizard</Button>
+        </div>
+        <div class="rounded-lg border border-border bg-muted/30 p-4 space-y-2">
+          <div class="font-semibold text-sm">3. Manual Project</div>
+          <p class="text-muted-foreground">Pre-configure visibility, permissions, and Quality Gate before the first CI run.</p>
+          <Button size="xs" variant="outline" @click="router.push('/projects/new')">Create Project</Button>
+        </div>
       </div>
     </Card>
 

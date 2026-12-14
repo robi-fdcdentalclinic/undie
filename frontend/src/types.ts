@@ -177,6 +177,7 @@ export interface OAuthProvider {
   emailField: string
   roleField: string
   adminRoleValue: string
+  groupsField?: string
   usePkce: boolean
   enabled: boolean
 }
@@ -317,10 +318,19 @@ export interface QualityProfile {
   id: string
   name: string
   language: string
+  parentId?: string
+  parentName?: string
   isDefault: boolean
   activeRules: number
   createdAt: string
   updatedAt: string
+}
+
+export interface ProjectQualityProfileAssignment {
+  projectId: string
+  language: string
+  profileId: string
+  profileName: string
 }
 
 export interface ProfileRule {

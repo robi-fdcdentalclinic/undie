@@ -30,6 +30,7 @@ function defaultForm(): OAuthFormState {
     emailField: 'email',
     roleField: '',
     adminRoleValue: 'admin',
+    groupsField: '',
     usePkce: true,
     enabled: true,
   }
@@ -262,7 +263,7 @@ onMounted(() => loadExistingProvider())
           <h2 class="text-sm font-semibold">3. Claims Mapping & Security</h2>
           <p class="text-xs text-muted-foreground">Map JSON fields from the userinfo response to Undie user attributes and roles.</p>
         </div>
-        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <div>
             <label class="text-xs font-medium">Login Claim</label>
             <Input v-model="form.loginField" placeholder="preferred_username" class="mt-1.5 font-mono" />
@@ -276,12 +277,16 @@ onMounted(() => loadExistingProvider())
             <Input v-model="form.emailField" placeholder="email" class="mt-1.5 font-mono" />
           </div>
           <div>
-            <label class="text-xs font-medium">Role / Group Claim</label>
-            <Input v-model="form.roleField" placeholder="Optional (e.g. groups)" class="mt-1.5 font-mono" />
+            <label class="text-xs font-medium">Admin Role Claim</label>
+            <Input v-model="form.roleField" placeholder="Optional (e.g. roles)" class="mt-1.5 font-mono" />
           </div>
           <div>
             <label class="text-xs font-medium">Admin Role Value</label>
             <Input v-model="form.adminRoleValue" placeholder="admin" class="mt-1.5 font-mono" />
+          </div>
+          <div>
+            <label class="text-xs font-medium">Groups Sync Claim</label>
+            <Input v-model="form.groupsField" placeholder="Optional (e.g. groups)" class="mt-1.5 font-mono" />
           </div>
         </div>
 

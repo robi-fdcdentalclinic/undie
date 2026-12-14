@@ -331,13 +331,14 @@ func ensureRuleSlices(r *domain.Rule) {
 
 func (s *Store) ListQualityProfiles(ctx context.Context, language string) ([]domain.QualityProfile, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT p.id::text, p.name, p.language, p.is_default,
+		SELECT p.id::text, p.name, p.language, p.parent_id::text, COALESCE(parent.name, ''), p.is_default,
 		       COUNT(pr.rule_key) FILTER (WHERE pr.active = TRUE) AS active_rules,
 		       p.created_at, p.updated_at
 		FROM quality_profiles p
+		LEFT JOIN quality_profiles parent ON parent.id = p.parent_id
 		LEFT JOIN profile_rules pr ON pr.profile_id = p.id
 		WHERE ($1 = '' OR p.language = $1)
-		GROUP BY p.id
+		GROUP BY p.id, parent.name
 		ORDER BY p.language ASC, p.is_default DESC, p.name ASC
 	`, language)
 	if err != nil {
@@ -348,7 +349,7 @@ func (s *Store) ListQualityProfiles(ctx context.Context, language string) ([]dom
 	profiles := make([]domain.QualityProfile, 0)
 	for rows.Next() {
 		var p domain.QualityProfile
-		if err := rows.Scan(&p.ID, &p.Name, &p.Language, &p.IsDefault, &p.ActiveRules, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Language, &p.ParentID, &p.ParentName, &p.IsDefault, &p.ActiveRules, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scanning quality profile: %w", err)
 		}
 		profiles = append(profiles, p)
@@ -359,13 +360,24 @@ func (s *Store) ListQualityProfiles(ctx context.Context, language string) ([]dom
 	return profiles, nil
 }
 
-func (s *Store) CreateQualityProfile(ctx context.Context, name, language string) (*domain.QualityProfile, error) {
+func (s *Store) CreateQualityProfile(ctx context.Context, name, language string, parentID *string) (*domain.QualityProfile, error) {
+	if parentID != nil && *parentID != "" {
+		var pLang string
+		if err := s.pool.QueryRow(ctx, `SELECT language FROM quality_profiles WHERE id = $1::uuid`, *parentID).Scan(&pLang); err != nil {
+			return nil, mapErr(err)
+		}
+		if pLang != language {
+			return nil, fmt.Errorf("%w: parent profile language (%s) must match (%s)", domain.ErrInvalidInput, pLang, language)
+		}
+	} else {
+		parentID = nil
+	}
 	var p domain.QualityProfile
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO quality_profiles (name, language)
-		VALUES ($1, $2)
-		RETURNING id::text, name, language, is_default, 0, created_at, updated_at
-	`, name, language).Scan(&p.ID, &p.Name, &p.Language, &p.IsDefault, &p.ActiveRules, &p.CreatedAt, &p.UpdatedAt)
+		INSERT INTO quality_profiles (name, language, parent_id)
+		VALUES ($1, $2, $3::uuid)
+		RETURNING id::text, name, language, parent_id::text, is_default, 0, created_at, updated_at
+	`, name, language, parentID).Scan(&p.ID, &p.Name, &p.Language, &p.ParentID, &p.IsDefault, &p.ActiveRules, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -442,27 +454,225 @@ func (s *Store) ListProfileRules(ctx context.Context, profileID string) ([]domai
 
 // GetDefaultProfileRuleMap returns active/severity overrides for default profiles keyed by rule_key.
 func (s *Store) GetDefaultProfileRuleMap(ctx context.Context) (map[string]domain.ProfileRule, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT pr.profile_id::text, pr.rule_key, pr.severity_override, pr.active
-		FROM profile_rules pr
-		JOIN quality_profiles p ON p.id = pr.profile_id
-		WHERE p.is_default = TRUE
+	return s.GetEffectiveProfileRuleMapForProject(ctx, "")
+}
+
+// GetEffectiveProfileRuleMapForProject resolves rule overrides per language using
+// project-assigned profiles (falling back to language defaults) and parent profile inheritance.
+func (s *Store) GetEffectiveProfileRuleMapForProject(ctx context.Context, projectID string) (map[string]domain.ProfileRule, error) {
+	type profileNode struct {
+		id       string
+		language string
+		parentID string
+	}
+	chosen := make(map[string]profileNode)
+
+	// Load defaults first, then override per language if the project has explicit profile assignments.
+	defRows, err := s.pool.Query(ctx, `
+		SELECT id::text, language, COALESCE(parent_id::text, '')
+		FROM quality_profiles
+		WHERE is_default = TRUE
 	`)
 	if err != nil {
-		return nil, fmt.Errorf("loading default profile rules: %w", err)
+		return nil, fmt.Errorf("loading default profiles: %w", err)
 	}
-	defer rows.Close()
+	for defRows.Next() {
+		var n profileNode
+		if err := defRows.Scan(&n.id, &n.language, &n.parentID); err != nil {
+			defRows.Close()
+			return nil, fmt.Errorf("scanning default profile: %w", err)
+		}
+		chosen[n.language] = n
+	}
+	defRows.Close()
+
+	if projectID != "" {
+		pRows, err := s.pool.Query(ctx, `
+			SELECT p.id::text, p.language, COALESCE(p.parent_id::text, '')
+			FROM project_quality_profiles pqp
+			JOIN quality_profiles p ON p.id = pqp.profile_id
+			WHERE pqp.project_id = $1::uuid
+		`, projectID)
+		if err != nil {
+			return nil, fmt.Errorf("loading project profile assignments: %w", err)
+		}
+		for pRows.Next() {
+			var n profileNode
+			if err := pRows.Scan(&n.id, &n.language, &n.parentID); err != nil {
+				pRows.Close()
+				return nil, fmt.Errorf("scanning project profile: %w", err)
+			}
+			chosen[n.language] = n
+		}
+		pRows.Close()
+	}
+
+	parentMap := make(map[string]string)
+	allPRows, err := s.pool.Query(ctx, `SELECT id::text, COALESCE(parent_id::text, '') FROM quality_profiles`)
+	if err == nil {
+		for allPRows.Next() {
+			var id, pid string
+			if allPRows.Scan(&id, &pid) == nil {
+				parentMap[id] = pid
+			}
+		}
+		allPRows.Close()
+	}
 
 	res := make(map[string]domain.ProfileRule)
-	for rows.Next() {
-		var pr domain.ProfileRule
-		if err := rows.Scan(&pr.ProfileID, &pr.RuleKey, &pr.SeverityOverride, &pr.Active); err != nil {
-			return nil, fmt.Errorf("scanning profile rule: %w", err)
+	loadChain := func(leafID string) error {
+		var chain []string
+		seen := make(map[string]bool)
+		cur := leafID
+		for cur != "" && !seen[cur] {
+			seen[cur] = true
+			chain = append(chain, cur)
+			cur = parentMap[cur]
 		}
-		res[pr.RuleKey] = pr
+		// Apply ancestors first so child overrides take precedence.
+		for i := len(chain) - 1; i >= 0; i-- {
+			rRows, err := s.pool.Query(ctx, `
+				SELECT profile_id::text, rule_key, severity_override, active
+				FROM profile_rules
+				WHERE profile_id = $1::uuid
+			`, chain[i])
+			if err != nil {
+				return fmt.Errorf("loading rules for profile %s: %w", chain[i], err)
+			}
+			for rRows.Next() {
+				var pr domain.ProfileRule
+				if err := rRows.Scan(&pr.ProfileID, &pr.RuleKey, &pr.SeverityOverride, &pr.Active); err != nil {
+					rRows.Close()
+					return fmt.Errorf("scanning profile rule: %w", err)
+				}
+				res[pr.RuleKey] = pr
+			}
+			rRows.Close()
+		}
+		return nil
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterating profile rules: %w", err)
+
+	for _, n := range chosen {
+		if err := loadChain(n.id); err != nil {
+			return nil, err
+		}
 	}
 	return res, nil
+}
+
+func (s *Store) ExportQualityProfile(ctx context.Context, profileID string) (*domain.QualityProfileExport, error) {
+	var exp domain.QualityProfileExport
+	err := s.pool.QueryRow(ctx, `
+		SELECT p.name, p.language, COALESCE(parent.name, '')
+		FROM quality_profiles p
+		LEFT JOIN quality_profiles parent ON parent.id = p.parent_id
+		WHERE p.id = $1::uuid
+	`, profileID).Scan(&exp.Name, &exp.Language, &exp.ParentName)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT rule_key, active, severity_override
+		FROM profile_rules
+		WHERE profile_id = $1::uuid
+		ORDER BY rule_key ASC
+	`, profileID)
+	if err != nil {
+		return nil, fmt.Errorf("exporting profile rules: %w", err)
+	}
+	defer rows.Close()
+	exp.Rules = make([]domain.QualityProfileExportRule, 0)
+	for rows.Next() {
+		var item domain.QualityProfileExportRule
+		if err := rows.Scan(&item.RuleKey, &item.Active, &item.SeverityOverride); err != nil {
+			return nil, fmt.Errorf("scanning exported rule: %w", err)
+		}
+		exp.Rules = append(exp.Rules, item)
+	}
+	return &exp, rows.Err()
+}
+
+func (s *Store) ImportQualityProfile(ctx context.Context, exp domain.QualityProfileExport) (*domain.QualityProfile, error) {
+	var parentID *string
+	if exp.ParentName != "" {
+		var pid string
+		if err := s.pool.QueryRow(ctx, `SELECT id::text FROM quality_profiles WHERE name = $1 AND language = $2`, exp.ParentName, exp.Language).Scan(&pid); err == nil {
+			parentID = &pid
+		}
+	}
+	var p domain.QualityProfile
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO quality_profiles (name, language, parent_id)
+		VALUES ($1, $2, $3::uuid)
+		ON CONFLICT (name, language) DO UPDATE SET
+			parent_id = COALESCE(EXCLUDED.parent_id, quality_profiles.parent_id),
+			updated_at = NOW()
+		RETURNING id::text, name, language, parent_id::text, is_default, 0, created_at, updated_at
+	`, exp.Name, exp.Language, parentID).Scan(&p.ID, &p.Name, &p.Language, &p.ParentID, &p.IsDefault, &p.ActiveRules, &p.CreatedAt, &p.UpdatedAt)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	for _, r := range exp.Rules {
+		// Ensure placeholder rule exists when importing into a fresh server.
+		_, _ = s.pool.Exec(ctx, `
+			INSERT INTO rules (key, name, severity, issue_type, language)
+			VALUES ($1, $1, 'MAJOR', 'CODE_SMELL', $2)
+			ON CONFLICT (key) DO NOTHING
+		`, r.RuleKey, exp.Language)
+		if err := s.SetProfileRule(ctx, p.ID, r.RuleKey, r.Active, r.SeverityOverride); err != nil {
+			return nil, err
+		}
+		if r.Active {
+			p.ActiveRules++
+		}
+	}
+	return &p, nil
+}
+
+func (s *Store) AssignProjectQualityProfile(ctx context.Context, projectKey, language, profileID string) error {
+	proj, err := s.GetProjectByKey(ctx, projectKey)
+	if err != nil {
+		return err
+	}
+	if profileID == "" {
+		_, err := s.pool.Exec(ctx, `DELETE FROM project_quality_profiles WHERE project_id = $1::uuid AND language = $2`, proj.ID, language)
+		return mapErr(err)
+	}
+	var pLang string
+	if err := s.pool.QueryRow(ctx, `SELECT language FROM quality_profiles WHERE id = $1::uuid`, profileID).Scan(&pLang); err != nil {
+		return mapErr(err)
+	}
+	_, err = s.pool.Exec(ctx, `
+		INSERT INTO project_quality_profiles (project_id, language, profile_id)
+		VALUES ($1::uuid, $2, $3::uuid)
+		ON CONFLICT (project_id, language) DO UPDATE SET profile_id = EXCLUDED.profile_id
+	`, proj.ID, pLang, profileID)
+	return mapErr(err)
+}
+
+func (s *Store) ListProjectQualityProfiles(ctx context.Context, projectKey string) ([]domain.ProjectQualityProfileAssignment, error) {
+	proj, err := s.GetProjectByKey(ctx, projectKey)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT pqp.project_id::text, pqp.language, pqp.profile_id::text, qp.name
+		FROM project_quality_profiles pqp
+		JOIN quality_profiles qp ON qp.id = pqp.profile_id
+		WHERE pqp.project_id = $1::uuid
+		ORDER BY pqp.language ASC
+	`, proj.ID)
+	if err != nil {
+		return nil, fmt.Errorf("listing project profiles: %w", err)
+	}
+	defer rows.Close()
+	out := make([]domain.ProjectQualityProfileAssignment, 0)
+	for rows.Next() {
+		var item domain.ProjectQualityProfileAssignment
+		if err := rows.Scan(&item.ProjectID, &item.Language, &item.ProfileID, &item.ProfileName); err != nil {
+			return nil, fmt.Errorf("scanning project profile: %w", err)
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }

@@ -12,6 +12,7 @@ interface AuthState {
   user: User | null
   checked: boolean
   loginModalOpen: boolean
+  defaultPasswordWarning: boolean
   oauthProviders: PublicOAuthProvider[]
 }
 
@@ -19,6 +20,7 @@ export const authState = reactive<AuthState>({
   user: null,
   checked: false,
   loginModalOpen: false,
+  defaultPasswordWarning: false,
   oauthProviders: [],
 })
 
@@ -44,23 +46,26 @@ export async function initAuth() {
     return
   }
   try {
-    const res = await apiGet<{ valid: boolean; user: User }>('/api/authentication/validate')
+    const res = await apiGet<{ valid: boolean; user: User; defaultPasswordWarning?: boolean }>('/api/authentication/validate')
     authState.user = res.valid ? res.user : null
+    authState.defaultPasswordWarning = Boolean(res.defaultPasswordWarning)
   } catch {
     setStoredToken('')
     authState.user = null
+    authState.defaultPasswordWarning = false
   } finally {
     authState.checked = true
   }
 }
 
 export async function login(loginName: string, password: string): Promise<User> {
-  const res = await apiPost<{ token: string; user: User }>('/api/authentication/login', {
+  const res = await apiPost<{ token: string; user: User; defaultPasswordWarning?: boolean }>('/api/authentication/login', {
     login: loginName,
     password,
   })
   setStoredToken(res.token)
   authState.user = res.user
+  authState.defaultPasswordWarning = Boolean(res.defaultPasswordWarning)
   authState.loginModalOpen = false
   return res.user
 }
@@ -68,4 +73,5 @@ export async function login(loginName: string, password: string): Promise<User> 
 export function logout() {
   setStoredToken('')
   authState.user = null
+  authState.defaultPasswordWarning = false
 }

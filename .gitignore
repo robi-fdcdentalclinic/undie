@@ -8,3 +8,5 @@ backend/tmp/
 build-errors.log
 .agents/
 skills-lock.json
+frontend/test-results/
+frontend/playwright-report/

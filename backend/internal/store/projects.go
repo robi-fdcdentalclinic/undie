@@ -532,6 +532,36 @@ func (s *Store) GetComponentTree(ctx context.Context, projectKey, branchName, qu
 	return list, nil
 }
 
+// GetComponentHashes returns path -> source_sha256 for stored files on a branch.
+func (s *Store) GetComponentHashes(ctx context.Context, projectKey, branchName string) (map[string]string, error) {
+	b, err := s.GetBranch(ctx, projectKey, branchName)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT path, source_sha256
+		FROM components
+		WHERE branch_id = $1::uuid AND qualifier = 'FIL' AND source_sha256 <> ''
+	`, b.ID)
+	if err != nil {
+		return nil, fmt.Errorf("listing component hashes: %w", err)
+	}
+	defer rows.Close()
+
+	hashes := make(map[string]string)
+	for rows.Next() {
+		var p, sha string
+		if err := rows.Scan(&p, &sha); err != nil {
+			return nil, fmt.Errorf("scanning component hash: %w", err)
+		}
+		hashes[p] = sha
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating component hashes: %w", err)
+	}
+	return hashes, nil
+}
+
 func (s *Store) GetComponentSource(ctx context.Context, projectKey, branchName, filePath string) (*domain.Component, []string, error) {
 	b, err := s.GetBranch(ctx, projectKey, branchName)
 	if err != nil {

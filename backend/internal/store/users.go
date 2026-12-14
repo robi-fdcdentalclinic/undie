@@ -156,3 +156,14 @@ func (s *Store) AuthenticateAPIToken(ctx context.Context, tokenHash string) (*do
 	_, _ = s.pool.Exec(ctx, `UPDATE user_tokens SET last_used_at = NOW() WHERE id = $1::uuid`, tokenID)
 	return &u, nil
 }
+
+func (s *Store) UpdateUserPassword(ctx context.Context, userID, passwordHash string) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1::uuid`, userID, passwordHash)
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}

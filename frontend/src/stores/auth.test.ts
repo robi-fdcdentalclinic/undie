@@ -55,7 +55,7 @@ describe('auth store', () => {
         return new Response(JSON.stringify({ error: 'invalid token' }), { status: 401 })
       }
       if (url.includes('/authentication/login')) {
-        return new Response(JSON.stringify({ token: 'fresh_tok', user: adminUser }), { status: 200 })
+        return new Response(JSON.stringify({ token: 'fresh_tok', user: adminUser, defaultPasswordWarning: true }), { status: 200 })
       }
       return new Response('{}', { status: 404 })
     })
@@ -68,10 +68,12 @@ describe('auth store', () => {
     await login('admin', 'secret')
     expect(getStoredToken()).toBe('fresh_tok')
     expect(authState.user?.login).toBe('admin')
+    expect(authState.defaultPasswordWarning).toBe(true)
     expect(authState.loginModalOpen).toBe(false)
 
     logout()
     expect(getStoredToken()).toBe('')
     expect(authState.user).toBeNull()
+    expect(authState.defaultPasswordWarning).toBe(false)
   })
 })

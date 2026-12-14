@@ -56,7 +56,7 @@ func (s *Store) ClaimNextCETask(ctx context.Context) (*domain.CETask, error) {
 func (s *Store) MarkCETaskSuccess(ctx context.Context, taskID, analysisID string) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE ce_tasks
-		SET status = 'SUCCESS', analysis_id = $2::uuid, finished_at = NOW()
+		SET status = 'SUCCESS', analysis_id = $2::uuid, payload = '{}'::jsonb, finished_at = NOW()
 		WHERE id = $1::uuid
 	`, taskID, analysisID)
 	return mapErr(err)

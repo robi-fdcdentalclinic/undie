@@ -137,10 +137,32 @@ type QualityProfile struct {
 	ID          string    `json:"id"`
 	Name        string    `json:"name"`
 	Language    string    `json:"language"`
+	ParentID    *string   `json:"parentId,omitempty"`
+	ParentName  string    `json:"parentName,omitempty"`
 	IsDefault   bool      `json:"isDefault"`
 	ActiveRules int       `json:"activeRules"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+type QualityProfileExportRule struct {
+	RuleKey          string  `json:"ruleKey"`
+	Active           bool    `json:"active"`
+	SeverityOverride *string `json:"severityOverride,omitempty"`
+}
+
+type QualityProfileExport struct {
+	Name       string                     `json:"name" mod:"trim" validate:"required"`
+	Language   string                     `json:"language" mod:"trim" validate:"required"`
+	ParentName string                     `json:"parentName,omitempty" mod:"trim"`
+	Rules      []QualityProfileExportRule `json:"rules"`
+}
+
+type ProjectQualityProfileAssignment struct {
+	ProjectID   string `json:"projectId"`
+	Language    string `json:"language"`
+	ProfileID   string `json:"profileId"`
+	ProfileName string `json:"profileName"`
 }
 
 type ProfileRule struct {
@@ -377,6 +399,7 @@ type OAuthProvider struct {
 	EmailField     string    `json:"emailField"`
 	RoleField      string    `json:"roleField"`
 	AdminRoleValue string    `json:"adminRoleValue"`
+	GroupsField    string    `json:"groupsField"`
 	UsePKCE        bool      `json:"usePkce"`
 	Enabled        bool      `json:"enabled"`
 	CreatedAt      time.Time `json:"createdAt"`
@@ -452,6 +475,7 @@ type ReportFile struct {
 	Path              string            `json:"path"`
 	Language          string            `json:"language,omitempty"`
 	Content           string            `json:"content,omitempty"`
+	ContentHash       string            `json:"contentHash,omitempty"`
 	Lines             int               `json:"lines,omitempty"`
 	Complexity        int               `json:"complexity,omitempty"`
 	Coverage          float64           `json:"coverage,omitempty"`

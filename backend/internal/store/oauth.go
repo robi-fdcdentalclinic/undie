@@ -12,7 +12,7 @@ func (s *Store) ListOAuthProviders(ctx context.Context, onlyEnabled bool) ([]dom
 	rows, err := s.pool.Query(ctx, `
 		SELECT id::text, name, display_name, provider_type, auth_url, token_url, userinfo_url,
 		       client_id, (client_secret <> '') AS has_secret, scopes,
-		       login_field, name_field, email_field, role_field, admin_role_value,
+		       login_field, name_field, email_field, role_field, admin_role_value, groups_field,
 		       use_pkce, enabled, created_at
 		FROM oauth_providers
 		WHERE ($1 = FALSE OR enabled = TRUE)
@@ -29,7 +29,7 @@ func (s *Store) ListOAuthProviders(ctx context.Context, onlyEnabled bool) ([]dom
 		if err := rows.Scan(
 			&p.ID, &p.Name, &p.DisplayName, &p.ProviderType, &p.AuthURL, &p.TokenURL, &p.UserinfoURL,
 			&p.ClientID, &p.HasSecret, &p.Scopes,
-			&p.LoginField, &p.NameField, &p.EmailField, &p.RoleField, &p.AdminRoleValue,
+			&p.LoginField, &p.NameField, &p.EmailField, &p.RoleField, &p.AdminRoleValue, &p.GroupsField,
 			&p.UsePKCE, &p.Enabled, &p.CreatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scanning oauth provider: %w", err)
@@ -48,14 +48,14 @@ func (s *Store) GetOAuthProviderWithSecret(ctx context.Context, name string) (*d
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text, name, display_name, provider_type, auth_url, token_url, userinfo_url,
 		       client_id, client_secret, scopes,
-		       login_field, name_field, email_field, role_field, admin_role_value,
+		       login_field, name_field, email_field, role_field, admin_role_value, groups_field,
 		       use_pkce, enabled, created_at
 		FROM oauth_providers
 		WHERE name = $1
 	`, name).Scan(
 		&p.ID, &p.Name, &p.DisplayName, &p.ProviderType, &p.AuthURL, &p.TokenURL, &p.UserinfoURL,
 		&p.ClientID, &encSecret, &p.Scopes,
-		&p.LoginField, &p.NameField, &p.EmailField, &p.RoleField, &p.AdminRoleValue,
+		&p.LoginField, &p.NameField, &p.EmailField, &p.RoleField, &p.AdminRoleValue, &p.GroupsField,
 		&p.UsePKCE, &p.Enabled, &p.CreatedAt,
 	)
 	if err != nil {
@@ -80,10 +80,10 @@ func (s *Store) UpsertOAuthProvider(ctx context.Context, in domain.OAuthProvider
 		INSERT INTO oauth_providers (
 			name, display_name, provider_type, auth_url, token_url, userinfo_url,
 			client_id, client_secret, scopes,
-			login_field, name_field, email_field, role_field, admin_role_value,
+			login_field, name_field, email_field, role_field, admin_role_value, groups_field,
 			use_pkce, enabled
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 		ON CONFLICT (name) DO UPDATE SET
 			display_name = EXCLUDED.display_name,
 			provider_type = EXCLUDED.provider_type,
@@ -98,19 +98,20 @@ func (s *Store) UpsertOAuthProvider(ctx context.Context, in domain.OAuthProvider
 			email_field = EXCLUDED.email_field,
 			role_field = EXCLUDED.role_field,
 			admin_role_value = EXCLUDED.admin_role_value,
+			groups_field = EXCLUDED.groups_field,
 			use_pkce = EXCLUDED.use_pkce,
 			enabled = EXCLUDED.enabled
 		RETURNING id::text, name, display_name, provider_type, auth_url, token_url, userinfo_url,
 		          client_id, (client_secret <> '') AS has_secret, scopes,
-		          login_field, name_field, email_field, role_field, admin_role_value,
+		          login_field, name_field, email_field, role_field, admin_role_value, groups_field,
 		          use_pkce, enabled, created_at
 	`, in.Name, in.DisplayName, in.ProviderType, in.AuthURL, in.TokenURL, in.UserinfoURL,
 		in.ClientID, encSecret, in.Scopes,
-		in.LoginField, in.NameField, in.EmailField, in.RoleField, in.AdminRoleValue,
+		in.LoginField, in.NameField, in.EmailField, in.RoleField, in.AdminRoleValue, in.GroupsField,
 		in.UsePKCE, in.Enabled).Scan(
 		&p.ID, &p.Name, &p.DisplayName, &p.ProviderType, &p.AuthURL, &p.TokenURL, &p.UserinfoURL,
 		&p.ClientID, &p.HasSecret, &p.Scopes,
-		&p.LoginField, &p.NameField, &p.EmailField, &p.RoleField, &p.AdminRoleValue,
+		&p.LoginField, &p.NameField, &p.EmailField, &p.RoleField, &p.AdminRoleValue, &p.GroupsField,
 		&p.UsePKCE, &p.Enabled, &p.CreatedAt,
 	)
 	if err != nil {

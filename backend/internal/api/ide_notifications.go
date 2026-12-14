@@ -37,7 +37,7 @@ func (s *Server) handleIDESync(ctx *web.Ctx) error {
 		return writeDomainErr(ctx, err)
 	}
 
-	profileOverrides, err := s.store.GetDefaultProfileRuleMap(ctx)
+	profileOverrides, err := s.store.GetEffectiveProfileRuleMapForProject(ctx, proj.ID)
 	if err != nil {
 		return writeDomainErr(ctx, err)
 	}

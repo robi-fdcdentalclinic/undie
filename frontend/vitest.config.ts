@@ -8,6 +8,7 @@ export default mergeConfig(
       environment: 'happy-dom',
       clearMocks: true,
       restoreMocks: true,
+      exclude: ['e2e/**', 'node_modules/**'],
       setupFiles: ['./src/test/setup.ts'],
     },
   }),

@@ -211,6 +211,24 @@ func (s *Server) handleComponentTree(ctx *web.Ctx) error {
 	return nil
 }
 
+func (s *Server) handleComponentHashes(ctx *web.Ctx) error {
+	key := strings.TrimSpace(ctx.Req().Query("project"))
+	branch := strings.TrimSpace(ctx.Req().Query("branch"))
+	if key == "" {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "project is required"})
+		return nil
+	}
+	if !s.checkProjectAccess(ctx, key, "browse") {
+		return nil
+	}
+	hashes, err := s.store.GetComponentHashes(ctx, key, branch)
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	ctx.Res().JSON(map[string]any{"hashes": hashes})
+	return nil
+}
+
 func (s *Server) handleSourceShow(ctx *web.Ctx) error {
 	key := strings.TrimSpace(ctx.Req().Query("project"))
 	branch := strings.TrimSpace(ctx.Req().Query("branch"))

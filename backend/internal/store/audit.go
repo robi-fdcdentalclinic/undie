@@ -59,6 +59,7 @@ type HousekeepingResult struct {
 	PrunedBranches   int64 `json:"prunedBranches"`
 	ExpiredTokens    int64 `json:"expiredTokens"`
 	PrunedDeliveries int64 `json:"prunedDeliveries"`
+	PrunedPayloads   int64 `json:"prunedPayloads"`
 }
 
 // RunHousekeeping purges stale non-main PR branches, expired API tokens, and old webhook logs.
@@ -97,6 +98,20 @@ func (s *Store) RunHousekeeping(ctx context.Context, branchRetentionDays, delive
 		return res, mapErr(err)
 	}
 	res.PrunedDeliveries = tag.RowsAffected()
+
+	payloadCutoff := time.Now().Add(-7 * 24 * time.Hour)
+	tag, err = s.pool.Exec(ctx, `
+		UPDATE ce_tasks
+		SET payload = '{}'::jsonb
+		WHERE status IN ('SUCCESS', 'FAILED', 'CANCELED')
+		  AND payload <> '{}'::jsonb
+		  AND finished_at IS NOT NULL
+		  AND finished_at < $1
+	`, payloadCutoff)
+	if err != nil {
+		return res, mapErr(err)
+	}
+	res.PrunedPayloads = tag.RowsAffected()
 
 	return res, nil
 }
