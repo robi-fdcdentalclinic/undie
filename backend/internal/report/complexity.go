@@ -46,7 +46,7 @@ func ComputeComplexity(content, language string) int {
 		// Block comment /* ... */
 		if ch == '/' && i+1 < n && content[i+1] == '*' {
 			i += 2
-			for i+1 < n && !(content[i] == '*' && content[i+1] == '/') {
+			for i+1 < n && (content[i] != '*' || content[i+1] != '/') {
 				i++
 			}
 			i += 2

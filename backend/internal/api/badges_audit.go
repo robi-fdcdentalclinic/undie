@@ -34,10 +34,11 @@ func (s *Server) handleProjectBadge(ctx *web.Ctx) error {
 	switch metric {
 	case "alert_status", "quality_gate":
 		label = "quality gate"
-		if proj.QualityGateStatus == domain.QGStatusOK {
+		switch proj.QualityGateStatus {
+		case domain.QGStatusOK:
 			value = "passed"
 			color = "#10b981"
-		} else if proj.QualityGateStatus == domain.QGStatusError {
+		case domain.QGStatusError:
 			value = "failed"
 			color = "#e11d48"
 		}

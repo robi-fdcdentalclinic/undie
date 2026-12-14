@@ -295,7 +295,7 @@ func validateJSON[T any](ctx *web.Ctx, dst *T) bool {
 			ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "invalid gzip request body"})
 			return false
 		}
-		defer gz.Close()
+		defer func() { _ = gz.Close() }()
 		r.Body = gz
 	}
 	validated, vErr := validator.ValidateJSON(r, *dst, validator.WithModify())

@@ -519,42 +519,58 @@ func (s *Store) GetEffectiveProfileRuleMapForProject(ctx context.Context, projec
 		allPRows.Close()
 	}
 
-	res := make(map[string]domain.ProfileRule)
-	loadChain := func(leafID string) error {
+	var chains [][]string
+	needSet := make(map[string]struct{})
+	for _, n := range chosen {
 		var chain []string
 		seen := make(map[string]bool)
-		cur := leafID
+		cur := n.id
 		for cur != "" && !seen[cur] {
 			seen[cur] = true
 			chain = append(chain, cur)
+			needSet[cur] = struct{}{}
 			cur = parentMap[cur]
 		}
-		// Apply ancestors first so child overrides take precedence.
-		for i := len(chain) - 1; i >= 0; i-- {
-			rRows, err := s.pool.Query(ctx, `
-				SELECT profile_id::text, rule_key, severity_override, active
-				FROM profile_rules
-				WHERE profile_id = $1::uuid
-			`, chain[i])
-			if err != nil {
-				return fmt.Errorf("loading rules for profile %s: %w", chain[i], err)
-			}
-			for rRows.Next() {
-				var pr domain.ProfileRule
-				if err := rRows.Scan(&pr.ProfileID, &pr.RuleKey, &pr.SeverityOverride, &pr.Active); err != nil {
-					rRows.Close()
-					return fmt.Errorf("scanning profile rule: %w", err)
-				}
-				res[pr.RuleKey] = pr
-			}
-			rRows.Close()
-		}
-		return nil
+		chains = append(chains, chain)
 	}
 
-	for _, n := range chosen {
-		if err := loadChain(n.id); err != nil {
-			return nil, err
+	res := make(map[string]domain.ProfileRule)
+	if len(needSet) == 0 {
+		return res, nil
+	}
+
+	needIDs := make([]string, 0, len(needSet))
+	for id := range needSet {
+		needIDs = append(needIDs, id)
+	}
+	rRows, err := s.pool.Query(ctx, `
+		SELECT profile_id::text, rule_key, severity_override, active
+		FROM profile_rules
+		WHERE profile_id = ANY($1::uuid[])
+	`, needIDs)
+	if err != nil {
+		return nil, fmt.Errorf("loading rules for profiles: %w", err)
+	}
+	defer rRows.Close()
+
+	byProfile := make(map[string][]domain.ProfileRule, len(needIDs))
+	for rRows.Next() {
+		var pr domain.ProfileRule
+		if err := rRows.Scan(&pr.ProfileID, &pr.RuleKey, &pr.SeverityOverride, &pr.Active); err != nil {
+			return nil, fmt.Errorf("scanning profile rule: %w", err)
+		}
+		byProfile[pr.ProfileID] = append(byProfile[pr.ProfileID], pr)
+	}
+	if err := rRows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating profile rules: %w", err)
+	}
+
+	// Apply ancestors first so child overrides take precedence.
+	for _, chain := range chains {
+		for i := len(chain) - 1; i >= 0; i-- {
+			for _, pr := range byProfile[chain[i]] {
+				res[pr.RuleKey] = pr
+			}
 		}
 	}
 	return res, nil

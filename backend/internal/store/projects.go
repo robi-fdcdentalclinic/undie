@@ -67,8 +67,7 @@ func (s *Store) EnsureProjectAndBranch(ctx context.Context, key, name, branchNam
 		if err != domain.ErrNotFound {
 			return nil, nil, err
 		}
-		p, err = s.CreateProject(ctx, key, name, "", "public", branchName)
-		if err != nil && err != domain.ErrConflict {
+		if _, err = s.CreateProject(ctx, key, name, "", "public", branchName); err != nil && err != domain.ErrConflict {
 			return nil, nil, err
 		}
 		p, err = s.GetProjectByKey(ctx, key)

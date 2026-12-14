@@ -146,13 +146,14 @@ func writeGitHubOutputs(outputPath, gateStatus, taskID, projectURL string) error
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-
 	_, err = fmt.Fprintf(f, "quality_gate_status=%s\ntask_id=%s\nproject_url=%s\n",
 		sanitizeSingleLine(gateStatus),
 		sanitizeSingleLine(taskID),
 		sanitizeSingleLine(projectURL),
 	)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
 	return err
 }
 
@@ -164,17 +165,20 @@ func writeGitHubStepSummary(summaryPath string, data stepSummaryData) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 
 	_, err = io.WriteString(f, formatGitHubStepSummary(data))
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
 	return err
 }
 
 func formatGitHubStepSummary(data stepSummaryData) string {
 	badge := "PASSED"
-	if data.GateStatus == domain.QGStatusError {
+	switch data.GateStatus {
+	case domain.QGStatusError:
 		badge = "FAILED"
-	} else if data.GateStatus == domain.QGStatusNone || data.GateStatus == "" {
+	case domain.QGStatusNone, "":
 		badge = "NONE"
 	}
 
@@ -227,7 +231,7 @@ func emitGitHubAnnotations(issues []domain.ReportIssue, gateStatus string, detai
 		if title == "" {
 			title = "Undie Finding"
 		}
-		fmt.Fprintf(w, "::%s file=%s,line=%d,title=%s::%s\n",
+		_, _ = fmt.Fprintf(w, "::%s file=%s,line=%d,title=%s::%s\n",
 			level,
 			escapeAnnotationProperty(iss.FilePath),
 			iss.Line,
@@ -247,7 +251,7 @@ func emitGitHubAnnotations(issues []domain.ReportIssue, gateStatus string, detai
 				op = "<"
 			}
 			msg := fmt.Sprintf("%s is %.2f (fails when %s %.2f)", cond.MetricKey, cond.ActualValue, op, cond.ErrorThreshold)
-			fmt.Fprintf(w, "::error title=Undie Quality Gate Failed::%s\n", escapeAnnotationData(msg))
+			_, _ = fmt.Fprintf(w, "::error title=Undie Quality Gate Failed::%s\n", escapeAnnotationData(msg))
 		}
 	}
 }

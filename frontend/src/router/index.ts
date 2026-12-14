@@ -1,19 +1,20 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import ProjectsView from '../views/ProjectsView.vue'
-import NewProjectView from '../views/NewProjectView.vue'
-import ProjectDetailView from '../views/ProjectDetailView.vue'
-import IssuesView from '../views/IssuesView.vue'
-import RulesView from '../views/RulesView.vue'
-import NewRuleView from '../views/NewRuleView.vue'
-import ProfilesView from '../views/ProfilesView.vue'
-import NewProfileView from '../views/NewProfileView.vue'
-import QualityGatesView from '../views/QualityGatesView.vue'
-import NewQualityGateView from '../views/NewQualityGateView.vue'
-import PortfoliosView from '../views/PortfoliosView.vue'
-import NewPortfolioView from '../views/NewPortfolioView.vue'
-import AdminView from '../views/AdminView.vue'
-import AdminCreateView from '../views/AdminCreateView.vue'
-import OAuthProviderFormView from '../views/OAuthProviderFormView.vue'
+
+const ProjectsView = () => import('../views/ProjectsView.vue')
+const NewProjectView = () => import('../views/NewProjectView.vue')
+const ProjectDetailView = () => import('../views/ProjectDetailView.vue')
+const IssuesView = () => import('../views/IssuesView.vue')
+const RulesView = () => import('../views/RulesView.vue')
+const NewRuleView = () => import('../views/NewRuleView.vue')
+const ProfilesView = () => import('../views/ProfilesView.vue')
+const NewProfileView = () => import('../views/NewProfileView.vue')
+const QualityGatesView = () => import('../views/QualityGatesView.vue')
+const NewQualityGateView = () => import('../views/NewQualityGateView.vue')
+const PortfoliosView = () => import('../views/PortfoliosView.vue')
+const NewPortfolioView = () => import('../views/NewPortfolioView.vue')
+const AdminView = () => import('../views/AdminView.vue')
+const AdminCreateView = () => import('../views/AdminCreateView.vue')
+const OAuthProviderFormView = () => import('../views/OAuthProviderFormView.vue')
 
 export const router = createRouter({
   history: createWebHistory(),

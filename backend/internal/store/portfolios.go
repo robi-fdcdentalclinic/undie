@@ -136,9 +136,10 @@ func rollUpPortfolio(pf *domain.Portfolio) {
 	status := domain.QGStatusOK
 
 	for _, pr := range pf.Projects {
-		if pr.QualityGateStatus == domain.QGStatusError {
+		switch pr.QualityGateStatus {
+		case domain.QGStatusError:
 			status = domain.QGStatusError
-		} else if pr.QualityGateStatus == domain.QGStatusOK {
+		case domain.QGStatusOK:
 			passing++
 		}
 		pLOC := pr.Metrics["ncloc"]

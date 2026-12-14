@@ -125,9 +125,10 @@ func PostGitHubCheckRun(ctx context.Context, client *http.Client, scm domain.SCM
 			line = 1
 		}
 		level := "warning"
-		if iss.Severity == domain.SeverityBlocker || iss.Severity == domain.SeverityCritical {
+		switch iss.Severity {
+		case domain.SeverityBlocker, domain.SeverityCritical:
 			level = "failure"
-		} else if iss.Severity == domain.SeverityInfo {
+		case domain.SeverityInfo:
 			level = "notice"
 		}
 		annotations = append(annotations, map[string]any{
@@ -183,7 +184,7 @@ func postJSONWithAuth(ctx context.Context, client *http.Client, scm domain.SCMIn
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		return fmt.Errorf("%s pr decoration HTTP %d: %s", scm.Provider, resp.StatusCode, string(msg))

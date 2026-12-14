@@ -17,11 +17,13 @@ import (
 	"github.com/undie/undie/internal/domain"
 )
 
-type oauthStateClaims struct {
-	Provider     string `json:"p"`
-	CodeVerifier string `json:"v,omitempty"`
-	RedirectURI  string `json:"r"`
-	Exp          int64  `json:"exp"`
+var oauthHTTPClient = &http.Client{
+	Timeout: 10 * time.Second,
+	Transport: &http.Transport{
+		MaxIdleConns:        64,
+		MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:     90 * time.Second,
+	},
 }
 
 func (s *Server) handleListPublicOAuthProviders(ctx *web.Ctx) error {
@@ -318,12 +320,11 @@ func exchangeOAuthCode(prov *domain.OAuthProvider, code, redirectURI, verifier s
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 300 {
 		return "", fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(body))
@@ -350,12 +351,11 @@ func fetchOAuthUserinfo(userinfoURL, accessToken string) (map[string]any, error)
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Accept", "application/json")
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(body))

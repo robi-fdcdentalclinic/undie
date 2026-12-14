@@ -48,6 +48,11 @@ func NewEngine(s *store.Store, workers int) *Engine {
 		workers: workers,
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
+			Transport: &http.Transport{
+				MaxIdleConns:        64,
+				MaxIdleConnsPerHost: 16,
+				IdleConnTimeout:     90 * time.Second,
+			},
 		},
 		notifyCh: make(chan struct{}, 64),
 		broker:   NewBroker(),
@@ -708,20 +713,29 @@ func (e *Engine) executeTask(ctx context.Context, task *domain.CETask) error {
 	}
 
 	qgStatus, qgDetails := EvaluateQualityGate(gate, projectMetrics)
-	if qgStatus == domain.QGStatusOK {
+	switch qgStatus {
+	case domain.QGStatusOK:
 		projectMetrics["alert_status"] = 1
-	} else if qgStatus == domain.QGStatusError {
+	case domain.QGStatusError:
 		projectMetrics["alert_status"] = 0
 	}
 
-	if err := insertMeasuresBatch(ctx, tx, project.ID, branch.ID, analysisID, nil, projectMetrics); err != nil {
-		return err
+	measureCap := len(projectMetrics)
+	for _, m := range fileMetrics {
+		measureCap += len(m)
+	}
+	batch := make([]measureRow, 0, measureCap)
+	for metricKey, val := range projectMetrics {
+		batch = append(batch, measureRow{metricKey: metricKey, val: val})
 	}
 	for compID, metrics := range fileMetrics {
 		cid := compID
-		if err := insertMeasuresBatch(ctx, tx, project.ID, branch.ID, analysisID, &cid, metrics); err != nil {
-			return err
+		for metricKey, val := range metrics {
+			batch = append(batch, measureRow{componentID: &cid, metricKey: metricKey, val: val})
 		}
+	}
+	if err := insertMeasuresBatch(ctx, tx, project.ID, branch.ID, analysisID, batch); err != nil {
+		return err
 	}
 
 	detailsJSON, err := json.Marshal(qgDetails)
@@ -785,14 +799,30 @@ func (e *Engine) executeTask(ctx context.Context, task *domain.CETask) error {
 	return nil
 }
 
-func insertMeasuresBatch(ctx context.Context, tx pgx.Tx, projectID, branchID, analysisID string, componentID *string, metrics map[string]float64) error {
-	for metricKey, val := range metrics {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO measures (project_id, branch_id, analysis_id, component_id, metric_key, value_num)
-			VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6)
-		`, projectID, branchID, analysisID, componentID, metricKey, val); err != nil {
-			return fmt.Errorf("inserting measure %s: %w", metricKey, err)
-		}
+type measureRow struct {
+	componentID *string
+	metricKey   string
+	val         float64
+}
+
+func insertMeasuresBatch(ctx context.Context, tx pgx.Tx, projectID, branchID, analysisID string, rows []measureRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	compIDs := make([]*string, len(rows))
+	metricKeys := make([]string, len(rows))
+	values := make([]float64, len(rows))
+	for i, r := range rows {
+		compIDs[i] = r.componentID
+		metricKeys[i] = r.metricKey
+		values[i] = r.val
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO measures (project_id, branch_id, analysis_id, component_id, metric_key, value_num)
+		SELECT $1::uuid, $2::uuid, $3::uuid, c_id, m_key, m_val
+		FROM unnest($4::uuid[], $5::text[], $6::double precision[]) AS t(c_id, m_key, m_val)
+	`, projectID, branchID, analysisID, compIDs, metricKeys, values); err != nil {
+		return fmt.Errorf("inserting %d measures: %w", len(rows), err)
 	}
 	return nil
 }
