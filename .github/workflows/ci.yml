@@ -23,9 +23,16 @@ jobs:
           --health-timeout 5s
           --health-retries 10
 
+    env:
+      GIT_DEFAULT_HASH: sha256
     steps:
+      - name: Configure Git for SHA-256 repository
+        run: git config --global init.defaultObjectFormat sha256
+
       - name: Checkout repository
         uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
         with:
           fetch-depth: 0
 
@@ -44,10 +51,11 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
-      - name: Install & build frontend
+      - name: Test & build frontend
         working-directory: frontend
         run: |
           pnpm install --frozen-lockfile
+          pnpm test
           pnpm build
 
       - name: Sync embedded UI & install migrations

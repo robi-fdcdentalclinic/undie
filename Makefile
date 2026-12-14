@@ -40,3 +40,4 @@ build-prod:
 
 test:
 	cd backend && go test ./...
+	cd frontend && pnpm test

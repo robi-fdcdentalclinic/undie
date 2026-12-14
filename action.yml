@@ -93,6 +93,10 @@ inputs:
     description: 'Optional path to a prebuilt undie-scanner binary'
     required: false
     default: ''
+  version:
+    description: 'Optional release tag (e.g. v1.0.0 or latest) to download a prebuilt binary instead of compiling'
+    required: false
+    default: ''
 
 outputs:
   quality_gate_status:
@@ -113,6 +117,8 @@ runs:
       shell: bash
       env:
         INPUT_SCANNER_BIN: ${{ inputs.scanner-bin }}
+        INPUT_VERSION: ${{ inputs.version }}
+        ACTION_REPO: ${{ github.action_repository }}
       run: |
         if [[ -n "$INPUT_SCANNER_BIN" && -x "$INPUT_SCANNER_BIN" ]]; then
           echo "bin=$INPUT_SCANNER_BIN" >> "$GITHUB_OUTPUT"
@@ -122,6 +128,32 @@ runs:
           echo "bin=$(command -v undie-scanner)" >> "$GITHUB_OUTPUT"
           echo "need_build=false" >> "$GITHUB_OUTPUT"
           echo "need_go=false" >> "$GITHUB_OUTPUT"
+        elif [[ -n "$INPUT_VERSION" && -n "$ACTION_REPO" ]]; then
+          os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64|amd64) arch="amd64" ;;
+            arm64|aarch64) arch="arm64" ;;
+          esac
+          ext=""
+          [[ "$os" == mingw* || "$os" == msys* || "$os" == cygwin* ]] && os="windows" && ext=".exe"
+          asset="undie-scanner-${os}-${arch}${ext}"
+          if [[ "$INPUT_VERSION" == "latest" ]]; then
+            url="https://github.com/${ACTION_REPO}/releases/latest/download/${asset}"
+          else
+            url="https://github.com/${ACTION_REPO}/releases/download/${INPUT_VERSION}/${asset}"
+          fi
+          target="${RUNNER_TEMP}/undie-scanner${ext}"
+          if curl -fsSL "$url" -o "$target"; then
+            chmod +x "$target"
+            echo "bin=$target" >> "$GITHUB_OUTPUT"
+            echo "need_build=false" >> "$GITHUB_OUTPUT"
+            echo "need_go=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "bin=${RUNNER_TEMP}/undie-scanner" >> "$GITHUB_OUTPUT"
+          echo "need_build=true" >> "$GITHUB_OUTPUT"
+          if command -v go >/dev/null 2>&1; then echo "need_go=false"; else echo "need_go=true"; fi >> "$GITHUB_OUTPUT"
         else
           echo "bin=${RUNNER_TEMP}/undie-scanner" >> "$GITHUB_OUTPUT"
           echo "need_build=true" >> "$GITHUB_OUTPUT"
