@@ -61,7 +61,7 @@ func (s *Store) RemoveProjectFromPortfolio(ctx context.Context, portfolioKey, pr
 }
 
 func (s *Store) ListPortfolios(ctx context.Context, user *domain.User) ([]domain.Portfolio, error) {
-	rows, err := s.pool.Query(ctx, `
+	rows, err := s.reader().Query(ctx, `
 		SELECT id::text, key, name, description, created_at, updated_at
 		FROM portfolios
 		ORDER BY name ASC
@@ -95,7 +95,7 @@ func (s *Store) ListPortfolios(ctx context.Context, user *domain.User) ([]domain
 		projByID[pr.ID] = pr
 	}
 
-	mapRows, err := s.pool.Query(ctx, `SELECT portfolio_id::text, project_id::text FROM portfolio_projects`)
+	mapRows, err := s.reader().Query(ctx, `SELECT portfolio_id::text, project_id::text FROM portfolio_projects`)
 	if err != nil {
 		return nil, fmt.Errorf("loading portfolio memberships: %w", err)
 	}

@@ -85,6 +85,50 @@ func (s *Store) CreateWebhook(ctx context.Context, projectID *string, name, url,
 	return &w, nil
 }
 
+func (s *Store) GetWebhook(ctx context.Context, id string) (*domain.Webhook, string, error) {
+	var w domain.Webhook
+	var projectKey string
+	err := s.pool.QueryRow(ctx, `
+		SELECT w.id::text, w.project_id::text, COALESCE(p.key, ''), w.name, w.url, (w.secret <> '') AS has_secret, w.active, w.created_at
+		FROM webhooks w
+		LEFT JOIN projects p ON p.id = w.project_id
+		WHERE w.id = $1::uuid
+	`, id).Scan(
+		&w.ID, &w.ProjectID, &projectKey, &w.Name, &w.URL, &w.HasSecret, &w.Active, &w.CreatedAt,
+	)
+	if err != nil {
+		return nil, "", mapErr(err)
+	}
+	return &w, projectKey, nil
+}
+
+func (s *Store) UpdateWebhook(ctx context.Context, id, name, url, secret string, updateSecret bool, active *bool) (*domain.Webhook, error) {
+	encSecret := ""
+	if updateSecret {
+		var err error
+		encSecret, err = auth.EncryptSecret(s.secretKey, secret)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var w domain.Webhook
+	err := s.pool.QueryRow(ctx, `
+		UPDATE webhooks
+		SET name = $2,
+		    url = $3,
+		    secret = CASE WHEN $4 THEN $5 ELSE secret END,
+		    active = COALESCE($6, active)
+		WHERE id = $1::uuid
+		RETURNING id::text, project_id::text, name, url, (secret <> '') AS has_secret, active, created_at
+	`, id, name, url, updateSecret, encSecret, active).Scan(
+		&w.ID, &w.ProjectID, &w.Name, &w.URL, &w.HasSecret, &w.Active, &w.CreatedAt,
+	)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &w, nil
+}
+
 func (s *Store) DeleteWebhook(ctx context.Context, id string) error {
 	tag, err := s.pool.Exec(ctx, `DELETE FROM webhooks WHERE id = $1::uuid`, id)
 	if err != nil {

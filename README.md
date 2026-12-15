@@ -163,6 +163,7 @@ server {
 |---|---|---|
 | `UNDIE_ENV` | `development` (`production` in Docker) | Enforces non-default `AUTH_SECRET` when set to `production` |
 | `DATABASE_URL` | `postgres://undie:undie_dev_password@localhost:5433/undie?sslmode=disable` | PostgreSQL connection string |
+| `READ_DATABASE_URL` | *(empty)* | Optional PostgreSQL read-replica URL for dashboard, issue, and history queries |
 | `HTTP_ADDR` | `:9000` | Listen address (`:port` or `host:port`) |
 | `AUTH_SECRET` | Dev-only fallback | Random secret used to sign JWTs & encrypt OAuth secrets |
 | `DEFAULT_ADMIN_PASSWORD` | `admin` | Initial password created for `admin` on first bootstrap |

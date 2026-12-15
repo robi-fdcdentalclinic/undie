@@ -162,6 +162,7 @@ func (s *Server) RegisterRoutes(mux *ngamux.HttpServeMux) {
 	// Webhooks & SCM PR Decoration
 	apiGroup.Get("/webhooks/list", gowok.Web.Handler.Handler(s.handleListWebhooks), s.requireAuth)
 	apiGroup.Post("/webhooks/create", gowok.Web.Handler.Handler(s.handleCreateWebhook), s.requirePolicy("webhooks", policy.ActionCreate))
+	apiGroup.Post("/webhooks/update", gowok.Web.Handler.Handler(s.handleUpdateWebhook), s.requirePolicy("webhooks", policy.ActionUpdate))
 	apiGroup.Post("/webhooks/delete", gowok.Web.Handler.Handler(s.handleDeleteWebhook), s.requirePolicy("webhooks", policy.ActionDelete))
 	apiGroup.Get("/webhooks/deliveries", gowok.Web.Handler.Handler(s.handleListWebhookDeliveries), s.requireAuth)
 	apiGroup.Get("/scm/list", gowok.Web.Handler.Handler(s.handleListSCM), s.requireAuth)

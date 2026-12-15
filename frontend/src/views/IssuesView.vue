@@ -274,6 +274,9 @@ onMounted(load)
           <Button :variant="filter.status === 'RESOLVED' ? 'default' : 'outline'" size="xs" @click="setStatusFilter('RESOLVED')">
             Resolved ({{ facets.statuses.RESOLVED ?? 0 }})
           </Button>
+          <Button :variant="filter.status === 'DEFERRED' ? 'default' : 'outline'" size="xs" @click="setStatusFilter('DEFERRED')">
+            Deferred ({{ facets.statuses.DEFERRED ?? 0 }})
+          </Button>
           <Button :variant="filter.status === '' ? 'default' : 'outline'" size="xs" @click="setStatusFilter('')">All</Button>
         </div>
       </div>
@@ -282,6 +285,7 @@ onMounted(load)
     <Card v-if="selectedCount > 0" class="flex flex-wrap items-center gap-2 border-primary/20 bg-accent/60 px-3 py-2 text-xs">
       <span class="font-semibold">{{ selectedCount }} selected:</span>
       <Button variant="outline" size="xs" @click="runBulk({ transition: 'confirm' })">Confirm</Button>
+      <Button variant="outline" size="xs" @click="runBulk({ transition: 'defer' })">Defer</Button>
       <Button size="xs" @click="runBulk({ transition: 'resolve' })">Resolve</Button>
       <Button variant="secondary" size="xs" @click="runBulk({ transition: 'falsepositive' })">False Positive</Button>
       <Select v-model="bulkSeverity" class="h-7 text-xs" @change="bulkSeverity && runBulk({ severity: bulkSeverity })">
@@ -358,6 +362,7 @@ onMounted(load)
                 <Button size="xs" @click="transition('resolve')">Mark Fixed</Button>
                 <Button variant="outline" size="xs" @click="transition('confirm')">Confirm</Button>
                 <Button variant="secondary" size="xs" @click="transition('falsepositive')">Ignore (FP)</Button>
+                <Button variant="outline" size="xs" @click="transition('defer')">Defer</Button>
                 <Button variant="ghost" size="xs" @click="transition('wontfix')">Won't Fix</Button>
               </div>
             </div>

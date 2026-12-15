@@ -545,7 +545,7 @@ func (e *Engine) executeTask(ctx context.Context, task *domain.CETask) error {
 		SET status = 'CLOSED', resolution = 'FIXED', updated_at = NOW()
 		WHERE branch_id = $1::uuid
 		  AND (last_analysis_id IS NULL OR last_analysis_id <> $2::uuid)
-		  AND status IN ('OPEN', 'CONFIRMED', 'REOPENED')
+		  AND status IN ('OPEN', 'CONFIRMED', 'REOPENED', 'DEFERRED')
 	`, branch.ID, analysisID)
 	if err != nil {
 		return fmt.Errorf("closing fixed issues: %w", err)

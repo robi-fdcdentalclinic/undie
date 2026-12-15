@@ -31,6 +31,7 @@ const (
 	IssueStatusReopened  = "REOPENED"
 	IssueStatusResolved  = "RESOLVED"
 	IssueStatusClosed    = "CLOSED"
+	IssueStatusDeferred  = "DEFERRED"
 
 	ResolutionNone          = ""
 	ResolutionFixed         = "FIXED"

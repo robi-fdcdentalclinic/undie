@@ -34,7 +34,7 @@ func (s *Store) SearchIssues(ctx context.Context, f IssueFilter) ([]domain.Issue
 	enforceVis := f.ProjectKey == ""
 
 	var total int
-	err := s.pool.QueryRow(ctx, `
+	err := s.reader().QueryRow(ctx, `
 		SELECT COUNT(*)
 		FROM issues i
 		JOIN projects p ON p.id = i.project_id
@@ -66,7 +66,7 @@ func (s *Store) SearchIssues(ctx context.Context, f IssueFilter) ([]domain.Issue
 		return nil, 0, fmt.Errorf("counting issues: %w", err)
 	}
 
-	rows, err := s.pool.Query(ctx, `
+	rows, err := s.reader().Query(ctx, `
 		SELECT i.id::text, i.project_id::text, p.key, i.branch_id::text, i.component_id::text,
 		       i.file_path, i.rule_key, r.name, i.issue_type, i.severity, i.clean_code_attribute, i.impacts,
 		       i.status, i.resolution,
@@ -150,7 +150,7 @@ func (s *Store) SearchIssueFacets(ctx context.Context, f IssueFilter) (domain.Is
 	}
 	enforceVis := f.ProjectKey == ""
 
-	rows, err := s.pool.Query(ctx, `
+	rows, err := s.reader().Query(ctx, `
 		SELECT i.issue_type, i.severity, i.status, COUNT(*)
 		FROM issues i
 		JOIN projects p ON p.id = i.project_id
@@ -276,6 +276,9 @@ func (s *Store) TransitionIssue(ctx context.Context, id, transition string, acto
 	case "wontfix":
 		status = domain.IssueStatusResolved
 		resolution = domain.ResolutionWontFix
+	case "defer":
+		status = domain.IssueStatusDeferred
+		resolution = domain.ResolutionNone
 	case "reopen":
 		status = domain.IssueStatusReopened
 		resolution = domain.ResolutionNone
@@ -412,6 +415,8 @@ func (s *Store) BulkUpdateIssues(ctx context.Context, issueIDs []string, transit
 			status, resolution = domain.IssueStatusResolved, domain.ResolutionFalsePositive
 		case "wontfix":
 			status, resolution = domain.IssueStatusResolved, domain.ResolutionWontFix
+		case "defer":
+			status, resolution = domain.IssueStatusDeferred, domain.ResolutionNone
 		case "reopen":
 			status, resolution = domain.IssueStatusReopened, domain.ResolutionNone
 		default:

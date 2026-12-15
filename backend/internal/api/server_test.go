@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -113,5 +114,47 @@ func TestCreateWebhookChecksPermissionBeforeURLValidation(t *testing.T) {
 	_ = srv.handleCreateWebhook(web.NewCtx(adminRec, adminReq))
 	if adminRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for admin with invalid URL, got %d: %s", adminRec.Code, adminRec.Body.String())
+	}
+}
+
+func TestUpdateWebhookChecksPermissionBeforeURLValidation(t *testing.T) {
+	srv := NewServer(nil, nil, "test-secret")
+
+	// Unauthenticated caller gets 401 before URL validation.
+	anonReq := httptest.NewRequest(http.MethodPost, "/api/webhooks/update", strings.NewReader(`{"url":"not-a-url"}`))
+	anonRec := httptest.NewRecorder()
+	_ = srv.handleUpdateWebhook(web.NewCtx(anonRec, anonReq))
+	if anonRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauthenticated caller, got %d: %s", anonRec.Code, anonRec.Body.String())
+	}
+
+	// Non-admin user sending an invalid URL without webhook id gets 403, not 400.
+	nonAdminReq := httptest.NewRequest(http.MethodPost, "/api/webhooks/update", strings.NewReader(`{"url":"not-a-url"}`))
+	nonAdminReq = nonAdminReq.WithContext(context.WithValue(nonAdminReq.Context(), userCtxKey, &domain.User{ID: "u1", Login: "dev", Role: "user"}))
+	nonAdminRec := httptest.NewRecorder()
+	_ = srv.handleUpdateWebhook(web.NewCtx(nonAdminRec, nonAdminReq))
+	if nonAdminRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin before URL validation, got %d: %s", nonAdminRec.Code, nonAdminRec.Body.String())
+	}
+}
+
+func TestResolveComponentQualifiers(t *testing.T) {
+	if quals, short := resolveComponentQualifiers(url.Values{"qualifiers": {""}}); !short || len(quals) != 0 {
+		t.Fatalf("expected empty qualifiers to short-circuit, got quals=%v short=%v", quals, short)
+	}
+	if quals, short := resolveComponentQualifiers(url.Values{"scopes": {" , "}}); !short || len(quals) != 0 {
+		t.Fatalf("expected whitespace-only scopes to short-circuit, got quals=%v short=%v", quals, short)
+	}
+	if quals, short := resolveComponentQualifiers(url.Values{"scopes": {"FIL"}}); short || len(quals) != 1 || quals[0] != "FIL" {
+		t.Fatalf("expected scopes=FIL to map to [FIL], got quals=%v short=%v", quals, short)
+	}
+	if quals, short := resolveComponentQualifiers(url.Values{"qualifiers": {"FIL,DIR"}, "scopes": {"DIR"}}); short || len(quals) != 1 || quals[0] != "DIR" {
+		t.Fatalf("expected intersection [DIR], got quals=%v short=%v", quals, short)
+	}
+	if quals, short := resolveComponentQualifiers(url.Values{"qualifiers": {"FIL"}, "scopes": {"DIR"}}); !short || len(quals) != 0 {
+		t.Fatalf("expected disjoint qualifiers/scopes to short-circuit, got quals=%v short=%v", quals, short)
+	}
+	if quals, short := resolveComponentQualifiers(url.Values{}); short || len(quals) != 0 {
+		t.Fatalf("expected omitted filters not to short-circuit, got quals=%v short=%v", quals, short)
 	}
 }

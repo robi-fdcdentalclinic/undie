@@ -80,6 +80,80 @@ func (s *Server) handleCreateWebhook(ctx *web.Ctx) error {
 	return nil
 }
 
+func (s *Server) handleUpdateWebhook(ctx *web.Ctx) error {
+	var req struct {
+		Webhook string  `json:"webhook"`
+		Name    string  `json:"name"`
+		URL     string  `json:"url"`
+		Secret  *string `json:"secret"`
+		Active  *bool   `json:"active"`
+	}
+	if err := json.NewDecoder(ctx.Req().ToHttp().Body).Decode(&req); err != nil {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "invalid JSON request body"})
+		return nil
+	}
+	req.Webhook = strings.TrimSpace(req.Webhook)
+	req.Name = strings.TrimSpace(req.Name)
+	req.URL = strings.TrimSpace(req.URL)
+
+	u := currentUser(ctx)
+	if u == nil {
+		ctx.Res().Status(http.StatusUnauthorized).JSON(map[string]any{"error": "authentication required"})
+		return nil
+	}
+	if req.Webhook == "" {
+		if u.Role != "admin" {
+			ctx.Res().Status(http.StatusForbidden).JSON(map[string]any{"error": "admin privilege required"})
+			return nil
+		}
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "webhook id is required"})
+		return nil
+	}
+
+	existing, projectKey, err := s.store.GetWebhook(ctx, req.Webhook)
+	if err != nil {
+		// Avoid leaking existence to non-admins when webhook lookup fails.
+		if u.Role != "admin" {
+			ctx.Res().Status(http.StatusForbidden).JSON(map[string]any{"error": "admin privilege required"})
+			return nil
+		}
+		return writeDomainErr(ctx, err)
+	}
+
+	// Check authorization before validating webhook fields/URLs (SONAR-33736).
+	if projectKey != "" {
+		if !s.checkProjectAccess(ctx, projectKey, "admin") {
+			return nil
+		}
+	} else if u.Role != "admin" {
+		ctx.Res().Status(http.StatusForbidden).JSON(map[string]any{"error": "admin privilege required"})
+		return nil
+	}
+
+	if req.Name == "" {
+		req.Name = existing.Name
+	}
+	if req.URL == "" {
+		req.URL = existing.URL
+	}
+	if parsed, err := url.ParseRequestURI(req.URL); err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "url must be a valid http or https URL"})
+		return nil
+	}
+
+	secretVal := ""
+	updateSecret := req.Secret != nil
+	if updateSecret {
+		secretVal = *req.Secret
+	}
+	wh, err := s.store.UpdateWebhook(ctx, existing.ID, req.Name, req.URL, secretVal, updateSecret, req.Active)
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	ctx.Res().JSON(map[string]any{"webhook": wh})
+	return nil
+}
+
 func (s *Server) handleDeleteWebhook(ctx *web.Ctx) error {
 	var req struct {
 		Webhook string `json:"webhook" mod:"trim" validate:"required"`

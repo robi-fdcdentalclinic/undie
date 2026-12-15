@@ -1,7 +1,9 @@
 package api
 
 import (
+	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/gowok/gowok/web"
@@ -10,8 +12,14 @@ import (
 )
 
 func (s *Server) handleListProjects(ctx *web.Ctx) error {
-	qgFilter := strings.Join(ctx.Req().URL.Query()["qualityGateStatus"], ",")
-	projects, err := s.store.ListProjectsForUser(ctx, currentUser(ctx), ctx.Req().Query("q"), qgFilter)
+	q := ctx.Req().URL.Query()
+	filter := store.ProjectFilter{
+		Query:        ctx.Req().Query("q"),
+		QGStatuses:   splitCSV(strings.Join(q["qualityGateStatus"], ",")),
+		Visibilities: splitCSV(strings.Join(q["visibility"], ",")),
+		Keys:         splitCSV(strings.Join(q["projects"], ",")),
+	}
+	projects, err := s.store.ListProjectsForUserFiltered(ctx, currentUser(ctx), filter)
 	if err != nil {
 		return writeDomainErr(ctx, err)
 	}
@@ -204,7 +212,12 @@ func (s *Server) handleComponentTree(ctx *web.Ctx) error {
 	if !s.checkProjectAccess(ctx, key, "browse") {
 		return nil
 	}
-	items, err := s.store.GetComponentTree(ctx, key, branch, q)
+	qualifiers, shortCircuit := resolveComponentQualifiers(ctx.Req().URL.Query())
+	if shortCircuit {
+		ctx.Res().JSON(map[string]any{"components": []domain.Component{}})
+		return nil
+	}
+	items, err := s.store.GetComponentTree(ctx, key, branch, q, qualifiers...)
 	if err != nil {
 		return writeDomainErr(ctx, err)
 	}
@@ -241,23 +254,42 @@ func (s *Server) handleSourceShow(ctx *web.Ctx) error {
 	if !s.checkProjectAccess(ctx, key, "browse") {
 		return nil
 	}
-	comp, lines, err := s.store.GetComponentSource(ctx, key, branch, file)
-	if err != nil {
+	if _, err := s.store.GetBranch(ctx, key, branch); err != nil {
 		return writeDomainErr(ctx, err)
+	}
+	comp, lines, err := s.store.GetComponentSource(ctx, key, branch, file)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return writeDomainErr(ctx, err)
+	}
+	filePathForIssues := file
+	if comp != nil && comp.Path != "" {
+		filePathForIssues = comp.Path
 	}
 	issues, _, err := s.store.SearchIssues(ctx, store.IssueFilter{
 		ProjectKey: key,
 		Branch:     branch,
-		FilePath:   comp.Path,
+		FilePath:   filePathForIssues,
 		Limit:      200,
 	})
 	if err != nil {
 		return writeDomainErr(ctx, err)
 	}
+	if comp == nil || comp.SourceText == "" {
+		ctx.Res().JSON(map[string]any{
+			"status":          "not-available",
+			"sourceAvailable": false,
+			"component":       comp,
+			"lines":           []string{},
+			"issues":          issues,
+		})
+		return nil
+	}
 	ctx.Res().JSON(map[string]any{
-		"component": comp,
-		"lines":     lines,
-		"issues":    issues,
+		"status":          "available",
+		"sourceAvailable": true,
+		"component":       comp,
+		"lines":           lines,
+		"issues":          issues,
 	})
 	return nil
 }
@@ -299,4 +331,31 @@ func (s *Server) handleMeasuresHistory(ctx *web.Ctx) error {
 	}
 	ctx.Res().JSON(map[string]any{"history": history})
 	return nil
+}
+
+// resolveComponentQualifiers computes the effective qualifier filter from `qualifiers` and `scopes`.
+// Returns shortCircuit=true when either filter is explicitly empty or their intersection is empty (SONAR-33742).
+func resolveComponentQualifiers(qp url.Values) ([]string, bool) {
+	qualifiers := splitCSV(strings.Join(qp["qualifiers"], ","))
+	scopes := splitCSV(strings.Join(qp["scopes"], ","))
+	if (qp.Has("qualifiers") && len(qualifiers) == 0) || (qp.Has("scopes") && len(scopes) == 0) {
+		return nil, true
+	}
+	if len(qualifiers) == 0 {
+		return scopes, false
+	}
+	if len(scopes) == 0 {
+		return qualifiers, false
+	}
+	scopeSet := make(map[string]bool, len(scopes))
+	for _, sc := range scopes {
+		scopeSet[sc] = true
+	}
+	var out []string
+	for _, q := range qualifiers {
+		if scopeSet[q] {
+			out = append(out, q)
+		}
+	}
+	return out, len(out) == 0
 }

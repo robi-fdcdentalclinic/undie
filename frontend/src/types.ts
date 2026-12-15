@@ -253,7 +253,7 @@ export interface Issue {
   severity: Severity
   cleanCodeAttribute?: string
   impacts?: QualityImpact[]
-  status: 'OPEN' | 'CONFIRMED' | 'REOPENED' | 'RESOLVED' | 'CLOSED'
+  status: 'OPEN' | 'CONFIRMED' | 'REOPENED' | 'RESOLVED' | 'CLOSED' | 'DEFERRED'
   resolution: string
   hotspotStatus?: 'TO_REVIEW' | 'REVIEWED' | ''
   message: string

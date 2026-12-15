@@ -13,6 +13,7 @@ import (
 // Store provides explicit PostgreSQL persistence using pgxpool.
 type Store struct {
 	pool      *pgxpool.Pool
+	readPool  *pgxpool.Pool
 	secretKey string
 }
 
@@ -24,7 +25,21 @@ func New(pool *pgxpool.Pool, secretKey ...string) *Store {
 	return &Store{pool: pool, secretKey: sk}
 }
 
+// WithReadPool configures an optional read-replica pool for dashboard and history queries.
+func (s *Store) WithReadPool(readPool *pgxpool.Pool) *Store {
+	s.readPool = readPool
+	return s
+}
+
 func (s *Store) Pool() *pgxpool.Pool {
+	return s.pool
+}
+
+// reader returns the read-replica pool when configured, falling back to the primary pool.
+func (s *Store) reader() *pgxpool.Pool {
+	if s.readPool != nil {
+		return s.readPool
+	}
 	return s.pool
 }
 

@@ -13,6 +13,7 @@ const DefaultDevAuthSecret = "undie-dev-auth-secret-change-in-production"
 type Config struct {
 	Env              string
 	DatabaseURL      string
+	ReadDatabaseURL  string
 	HTTPAddr         string
 	CEWorkers        int
 	AuthSecret       string
@@ -48,6 +49,7 @@ func Load() Config {
 	return Config{
 		Env:              strings.ToLower(envOr("UNDIE_ENV", "development")),
 		DatabaseURL:      envOr("DATABASE_URL", "postgres://undie:undie_dev_password@localhost:5433/undie?sslmode=disable"),
+		ReadDatabaseURL:  strings.TrimSpace(os.Getenv("READ_DATABASE_URL")),
 		HTTPAddr:         envOr("HTTP_ADDR", ":9000"),
 		CEWorkers:        workers,
 		AuthSecret:       envOr("AUTH_SECRET", DefaultDevAuthSecret),

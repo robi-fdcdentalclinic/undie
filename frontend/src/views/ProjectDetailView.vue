@@ -907,6 +907,9 @@ onBeforeUnmount(() => {
             <Button :variant="issueFilter.status === 'RESOLVED' ? 'default' : 'outline'" size="xs" @click="issueFilter.status = 'RESOLVED'; loadIssues()">
               Resolved ({{ issueFacets.statuses.RESOLVED ?? 0 }})
             </Button>
+            <Button :variant="issueFilter.status === 'DEFERRED' ? 'default' : 'outline'" size="xs" @click="issueFilter.status = 'DEFERRED'; loadIssues()">
+              Deferred ({{ issueFacets.statuses.DEFERRED ?? 0 }})
+            </Button>
           </div>
         </div>
       </Card>
@@ -960,6 +963,7 @@ onBeforeUnmount(() => {
                 <Button size="xs" @click="doTransition('resolve')">Resolve Fixed</Button>
                 <Button variant="secondary" size="xs" @click="doTransition('falsepositive')">False Positive</Button>
                 <Button variant="outline" size="xs" @click="doTransition('wontfix')">Won't Fix</Button>
+                <Button variant="outline" size="xs" @click="doTransition('defer')">Defer</Button>
                 <Button variant="ghost" size="xs" @click="doTransition('reopen')">Reopen</Button>
               </div>
             </Card>

@@ -147,25 +147,39 @@ func (s *Store) GetProjectByKey(ctx context.Context, key string) (*domain.Projec
 	return &p, nil
 }
 
+// ProjectFilter narrows project search results with optional multi-value filters.
+type ProjectFilter struct {
+	Query        string
+	QGStatuses   []string
+	Visibilities []string
+	Keys         []string
+}
+
 func (s *Store) ListProjects(ctx context.Context, query, qgFilter string) ([]domain.Project, error) {
 	return s.ListProjectsForUser(ctx, &domain.User{Role: "admin"}, query, qgFilter)
 }
 
 func (s *Store) ListProjectsForUser(ctx context.Context, user *domain.User, query, qgFilter string) ([]domain.Project, error) {
-	isAdmin := user != nil && user.Role == "admin"
-	userID := ""
-	if user != nil {
-		userID = user.ID
-	}
-
 	var qgStatuses []string
 	for _, part := range strings.Split(qgFilter, ",") {
 		if trimmed := strings.TrimSpace(part); trimmed != "" {
 			qgStatuses = append(qgStatuses, trimmed)
 		}
 	}
+	return s.ListProjectsForUserFiltered(ctx, user, ProjectFilter{
+		Query:      query,
+		QGStatuses: qgStatuses,
+	})
+}
 
-	rows, err := s.pool.Query(ctx, `
+func (s *Store) ListProjectsForUserFiltered(ctx context.Context, user *domain.User, filter ProjectFilter) ([]domain.Project, error) {
+	isAdmin := user != nil && user.Role == "admin"
+	userID := ""
+	if user != nil {
+		userID = user.ID
+	}
+
+	rows, err := s.reader().Query(ctx, `
 		SELECT p.id::text, p.key, p.name, p.description, p.visibility, p.default_branch,
 		       p.quality_gate_id::text, COALESCE(qg.name, dqg.name, 'Undie way'),
 		       COALESCE(b.quality_gate_status, 'NONE'),
@@ -189,6 +203,8 @@ func (s *Store) ListProjectsForUser(ctx context.Context, user *domain.User, quer
 		LEFT JOIN analyses a ON a.id = b.last_analysis_id
 		WHERE ($1 = '' OR p.key ILIKE '%' || $1 || '%' ESCAPE '\' OR p.name ILIKE '%' || $1 || '%' ESCAPE '\')
 		  AND (COALESCE(array_length($2::text[], 1), 0) = 0 OR COALESCE(b.quality_gate_status, 'NONE') = ANY($2::text[]))
+		  AND (COALESCE(array_length($5::text[], 1), 0) = 0 OR p.visibility = ANY($5::text[]))
+		  AND (COALESCE(array_length($6::text[], 1), 0) = 0 OR p.key = ANY($6::text[]))
 		  AND (
 		    p.visibility = 'public'
 		    OR $3 = TRUE
@@ -205,7 +221,7 @@ func (s *Store) ListProjectsForUser(ctx context.Context, user *domain.User, quer
 		    ))
 		  )
 		ORDER BY COALESCE(a.created_at, p.updated_at) DESC
-	`, escapeLike(query), qgStatuses, isAdmin, userID)
+	`, escapeLike(filter.Query), filter.QGStatuses, isAdmin, userID, filter.Visibilities, filter.Keys)
 	if err != nil {
 		return nil, fmt.Errorf("listing projects: %w", err)
 	}
@@ -242,7 +258,7 @@ func (s *Store) ListProjectsForUser(ctx context.Context, user *domain.User, quer
 	}
 
 	if len(analysisIDs) > 0 {
-		mRows, err := s.pool.Query(ctx, `
+		mRows, err := s.reader().Query(ctx, `
 			SELECT analysis_id::text, metric_key, value_num
 			FROM measures
 			WHERE component_id IS NULL AND analysis_id = ANY($1::uuid[])
@@ -311,7 +327,7 @@ func (s *Store) SetProjectNewCodePeriod(ctx context.Context, projectKey, periodT
 }
 
 func (s *Store) ListProjectBranches(ctx context.Context, projectKey string) ([]domain.ProjectBranch, error) {
-	rows, err := s.pool.Query(ctx, `
+	rows, err := s.reader().Query(ctx, `
 		SELECT b.id::text, b.project_id::text, b.name, b.is_main, b.last_analysis_id::text, b.quality_gate_status, b.pr_number, b.pr_target_branch, b.updated_at
 		FROM project_branches b
 		JOIN projects p ON p.id = b.project_id
@@ -359,7 +375,7 @@ func (s *Store) GetBranch(ctx context.Context, projectKey, branchName string) (*
 }
 
 func (s *Store) GetAnalysisProjectMeasures(ctx context.Context, analysisID string) (map[string]float64, error) {
-	rows, err := s.pool.Query(ctx, `
+	rows, err := s.reader().Query(ctx, `
 		SELECT metric_key, value_num
 		FROM measures
 		WHERE analysis_id = $1::uuid AND component_id IS NULL
@@ -385,7 +401,7 @@ func (s *Store) GetAnalysisProjectMeasures(ctx context.Context, analysisID strin
 }
 
 func (s *Store) ListProjectAnalyses(ctx context.Context, projectKey, branchName string) ([]domain.Analysis, error) {
-	rows, err := s.pool.Query(ctx, `
+	rows, err := s.reader().Query(ctx, `
 		SELECT a.id::text, a.project_id::text, a.branch_id::text, a.revision, a.status, a.quality_gate_status, a.quality_gate_details, a.created_at
 		FROM analyses a
 		JOIN projects p ON p.id = a.project_id
@@ -419,7 +435,7 @@ func (s *Store) ListProjectAnalyses(ctx context.Context, projectKey, branchName 
 }
 
 func (s *Store) GetMeasureHistory(ctx context.Context, projectKey, branchName string) ([]map[string]any, error) {
-	rows, err := s.pool.Query(ctx, `
+	rows, err := s.reader().Query(ctx, `
 		SELECT a.id::text, a.created_at, a.quality_gate_status, m.metric_key, m.value_num
 		FROM analyses a
 		JOIN projects p ON p.id = a.project_id
@@ -469,20 +485,21 @@ func (s *Store) GetMeasureHistory(ctx context.Context, projectKey, branchName st
 	return out, nil
 }
 
-func (s *Store) GetComponentTree(ctx context.Context, projectKey, branchName, query string) ([]domain.Component, error) {
+func (s *Store) GetComponentTree(ctx context.Context, projectKey, branchName, query string, qualifiers ...string) ([]domain.Component, error) {
 	b, err := s.GetBranch(ctx, projectKey, branchName)
 	if err != nil {
 		return nil, err
 	}
 
-	rows, err := s.pool.Query(ctx, `
+	rows, err := s.reader().Query(ctx, `
 		SELECT id::text, project_id::text, branch_id::text, key, path, name, qualifier, language, lines_count,
 		       covered_lines, uncovered_lines, duplicated_lines, duplicated_blocks
 		FROM components
 		WHERE branch_id = $1::uuid
 		  AND ($2 = '' OR path ILIKE '%' || $2 || '%' ESCAPE '\' OR name ILIKE '%' || $2 || '%' ESCAPE '\')
+		  AND (COALESCE(array_length($3::text[], 1), 0) = 0 OR qualifier = ANY($3::text[]))
 		ORDER BY qualifier ASC, path ASC
-	`, b.ID, escapeLike(query))
+	`, b.ID, escapeLike(query), qualifiers)
 	if err != nil {
 		return nil, fmt.Errorf("listing components: %w", err)
 	}
@@ -510,7 +527,7 @@ func (s *Store) GetComponentTree(ctx context.Context, projectKey, branchName, qu
 	}
 
 	if b.LastAnalysisID != nil && *b.LastAnalysisID != "" {
-		mRows, err := s.pool.Query(ctx, `
+		mRows, err := s.reader().Query(ctx, `
 			SELECT component_id::text, metric_key, value_num
 			FROM measures
 			WHERE analysis_id = $1::uuid AND component_id IS NOT NULL

@@ -44,6 +44,16 @@ func main() {
 	}
 
 	st := store.New(pool, cfg.AuthSecret)
+	if cfg.ReadDatabaseURL != "" && cfg.ReadDatabaseURL != cfg.DatabaseURL {
+		readPool, err := db.OpenPool(rootCtx, cfg.ReadDatabaseURL)
+		if err != nil {
+			slog.Warn("failed to connect to read replica, falling back to primary", "error", err)
+		} else {
+			defer readPool.Close()
+			st.WithReadPool(readPool)
+			slog.Info("read-replica pool configured for dashboard and history queries")
+		}
+	}
 	if err := st.BootstrapDefaults(rootCtx, cfg.DefaultAdminPass); err != nil {
 		slog.Error("failed to bootstrap defaults", "error", err)
 		os.Exit(1)
