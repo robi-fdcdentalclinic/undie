@@ -60,7 +60,7 @@ func main() {
 	}
 
 	engine := ce.NewEngine(st, cfg.CEWorkers)
-	srv := api.NewServer(st, engine, cfg.AuthSecret)
+	srv := api.NewServer(st, engine, cfg.AuthSecret).WithWebContext(cfg.WebContext)
 
 	var ceCancel context.CancelFunc
 	// Register routes and start Compute Engine in OnStarting so gowok's Web middlewares

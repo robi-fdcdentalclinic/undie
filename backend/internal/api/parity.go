@@ -173,7 +173,7 @@ func (s *Server) handleMCPProtectedResourceMetadata(ctx *web.Ctx) error {
 	if host == "" {
 		host = r.Host
 	}
-	base := scheme + "://" + host
+	base := scheme + "://" + host + s.webContext
 	ctx.Res().JSON(map[string]any{
 		"resource":                 base + "/api",
 		"authorization_servers":    []string{base},

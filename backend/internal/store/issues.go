@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/undie/undie/internal/domain"
 )
 
@@ -302,6 +303,9 @@ func (s *Store) TransitionIssue(ctx context.Context, id, transition string, acto
 	actor := firstNonEmpty(actorLogin...)
 	s.recordIssueChange(ctx, id, actor, "status", prev.Status, status)
 	s.recordIssueChange(ctx, id, actor, "resolution", prev.Resolution, resolution)
+	if err := reconcileIssueCountLatest(ctx, s.pool, []string{prev.BranchID}); err != nil {
+		return nil, err
+	}
 	return s.GetIssue(ctx, id)
 }
 
@@ -339,6 +343,9 @@ func (s *Store) ChangeHotspotStatus(ctx context.Context, id, hotspotStatus, reso
 		return nil, domain.ErrNotFound
 	}
 	s.recordIssueChange(ctx, id, firstNonEmpty(actorLogin...), "hotspot_status", prev.HotspotStatus, hotspotStatus)
+	if err := reconcileIssueCountLatest(ctx, s.pool, []string{prev.BranchID}); err != nil {
+		return nil, err
+	}
 	return s.GetIssue(ctx, id)
 }
 
@@ -432,6 +439,9 @@ func (s *Store) BulkUpdateIssues(ctx context.Context, issueIDs []string, transit
 		updated = int(tag.RowsAffected())
 		for _, id := range issueIDs {
 			_, _ = tx.Exec(ctx, `INSERT INTO issue_changelog (issue_id, actor_login, field, old_value, new_value) VALUES ($1::uuid, $2, 'status', '', $3)`, id, actor, status)
+		}
+		if err := reconcileIssueCountLatestForIssues(ctx, tx, issueIDs); err != nil {
+			return 0, err
 		}
 	}
 
@@ -532,4 +542,78 @@ func firstNonEmpty(vals ...string) string {
 		}
 	}
 	return "system"
+}
+
+type sqlExecer interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+}
+
+func reconcileIssueCountLatest(ctx context.Context, db sqlExecer, branchIDs []string) error {
+	if len(branchIDs) == 0 {
+		return nil
+	}
+	_, err := db.Exec(ctx, `
+		INSERT INTO issue_count_latest (branch_id, project_id, open_count, confirmed_count, reopened_count, deferred_count, resolved_count, closed_count, updated_at)
+		SELECT
+			pb.id,
+			pb.project_id,
+			COUNT(i.id) FILTER (WHERE i.status = 'OPEN'),
+			COUNT(i.id) FILTER (WHERE i.status = 'CONFIRMED'),
+			COUNT(i.id) FILTER (WHERE i.status = 'REOPENED'),
+			COUNT(i.id) FILTER (WHERE i.status = 'DEFERRED'),
+			COUNT(i.id) FILTER (WHERE i.status = 'RESOLVED'),
+			COUNT(i.id) FILTER (WHERE i.status = 'CLOSED'),
+			NOW()
+		FROM project_branches pb
+		LEFT JOIN issues i ON i.branch_id = pb.id
+		WHERE pb.id = ANY($1::uuid[])
+		GROUP BY pb.id, pb.project_id
+		ON CONFLICT (branch_id) DO UPDATE SET
+			open_count = EXCLUDED.open_count,
+			confirmed_count = EXCLUDED.confirmed_count,
+			reopened_count = EXCLUDED.reopened_count,
+			deferred_count = EXCLUDED.deferred_count,
+			resolved_count = EXCLUDED.resolved_count,
+			closed_count = EXCLUDED.closed_count,
+			updated_at = NOW()
+	`, branchIDs)
+	if err != nil {
+		return fmt.Errorf("reconciling issue_count_latest: %w", err)
+	}
+	return nil
+}
+
+func reconcileIssueCountLatestForIssues(ctx context.Context, db sqlExecer, issueIDs []string) error {
+	if len(issueIDs) == 0 {
+		return nil
+	}
+	_, err := db.Exec(ctx, `
+		INSERT INTO issue_count_latest (branch_id, project_id, open_count, confirmed_count, reopened_count, deferred_count, resolved_count, closed_count, updated_at)
+		SELECT
+			pb.id,
+			pb.project_id,
+			COUNT(i.id) FILTER (WHERE i.status = 'OPEN'),
+			COUNT(i.id) FILTER (WHERE i.status = 'CONFIRMED'),
+			COUNT(i.id) FILTER (WHERE i.status = 'REOPENED'),
+			COUNT(i.id) FILTER (WHERE i.status = 'DEFERRED'),
+			COUNT(i.id) FILTER (WHERE i.status = 'RESOLVED'),
+			COUNT(i.id) FILTER (WHERE i.status = 'CLOSED'),
+			NOW()
+		FROM project_branches pb
+		LEFT JOIN issues i ON i.branch_id = pb.id
+		WHERE pb.id IN (SELECT DISTINCT branch_id FROM issues WHERE id = ANY($1::uuid[]))
+		GROUP BY pb.id, pb.project_id
+		ON CONFLICT (branch_id) DO UPDATE SET
+			open_count = EXCLUDED.open_count,
+			confirmed_count = EXCLUDED.confirmed_count,
+			reopened_count = EXCLUDED.reopened_count,
+			deferred_count = EXCLUDED.deferred_count,
+			resolved_count = EXCLUDED.resolved_count,
+			closed_count = EXCLUDED.closed_count,
+			updated_at = NOW()
+	`, issueIDs)
+	if err != nil {
+		return fmt.Errorf("reconciling issue_count_latest for issues: %w", err)
+	}
+	return nil
 }

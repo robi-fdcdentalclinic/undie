@@ -251,6 +251,24 @@ func main() {
 
 	allIssues = filterExcludedIssues(allIssues, excludePatterns)
 
+	archModel := report.AnalyzeArchitecture(files)
+
+	var bomRaw json.RawMessage
+	if strings.TrimSpace(*bomPath) != "" {
+		raw, err := os.ReadFile(strings.TrimSpace(*bomPath))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error reading bom %s: %v\n", *bomPath, err)
+			os.Exit(1)
+		}
+		if _, err := report.ParseCycloneDX(raw); err != nil {
+			fmt.Fprintf(os.Stderr, "error parsing bom %s: %v\n", *bomPath, err)
+			os.Exit(1)
+		}
+		bomRaw = raw
+	} else {
+		bomRaw = report.GenerateCBOM(strings.TrimSpace(ci.ProjectKey), *srcDir, files)
+	}
+
 	base := strings.TrimRight(*serverURL, "/")
 	client := &http.Client{Timeout: 60 * time.Second}
 	skippedBodies := 0
@@ -271,20 +289,6 @@ func main() {
 	}
 	if *duplication >= 0 {
 		metrics["duplicated_lines_density"] = *duplication
-	}
-
-	var bomRaw json.RawMessage
-	if strings.TrimSpace(*bomPath) != "" {
-		raw, err := os.ReadFile(strings.TrimSpace(*bomPath))
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "error reading bom %s: %v\n", *bomPath, err)
-			os.Exit(1)
-		}
-		if _, err := report.ParseCycloneDX(raw); err != nil {
-			fmt.Fprintf(os.Stderr, "error parsing bom %s: %v\n", *bomPath, err)
-			os.Exit(1)
-		}
-		bomRaw = raw
 	}
 
 	var attribution *domain.ScanAttribution
@@ -309,6 +313,7 @@ func main() {
 		PRNumber:       strings.TrimSpace(ci.PRNumber),
 		Attribution:    attribution,
 		BOM:            bomRaw,
+		Architecture:   archModel,
 		PRTargetBranch: strings.TrimSpace(ci.PRTarget),
 		Files:          files,
 		Issues:         allIssues,

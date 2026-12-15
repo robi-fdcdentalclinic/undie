@@ -20,6 +20,7 @@ type Config struct {
 	DefaultAdminPass string
 	CORSOrigins      []string
 	StaticDir        string
+	WebContext       string
 	CacheEnabled     bool
 	OTelEndpoint     string
 	OTelLocalStdout  bool
@@ -56,6 +57,7 @@ func Load() Config {
 		DefaultAdminPass: envOr("DEFAULT_ADMIN_PASSWORD", "admin"),
 		CORSOrigins:      origins,
 		StaticDir:        os.Getenv("STATIC_DIR"),
+		WebContext:       normalizeWebContext(envOr("WEB_CONTEXT", os.Getenv("SONAR_WEB_CONTEXT"))),
 		CacheEnabled:     cacheEnabled,
 		OTelEndpoint:     strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")),
 		OTelLocalStdout:  otelLocal,
@@ -67,4 +69,15 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func normalizeWebContext(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "/" {
+		return ""
+	}
+	if !strings.HasPrefix(raw, "/") {
+		raw = "/" + raw
+	}
+	return strings.TrimRight(raw, "/")
 }

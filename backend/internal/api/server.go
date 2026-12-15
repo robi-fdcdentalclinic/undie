@@ -34,6 +34,7 @@ type Server struct {
 	store        *store.Store
 	ce           *ce.Engine
 	authSecret   string
+	webContext   string
 	reqCount     atomic.Int64
 	loginLimiter *loginLimiter
 }
@@ -45,6 +46,21 @@ func NewServer(s *store.Store, engine *ce.Engine, authSecret string) *Server {
 		authSecret:   authSecret,
 		loginLimiter: newLoginLimiter(10, 5*time.Minute),
 	}
+}
+
+// WithWebContext configures an optional URL subpath prefix for externally hosted endpoints.
+func (s *Server) WithWebContext(webContext string) *Server {
+	wc := strings.TrimSpace(webContext)
+	if wc == "/" {
+		wc = ""
+	} else if wc != "" {
+		if !strings.HasPrefix(wc, "/") {
+			wc = "/" + wc
+		}
+		wc = strings.TrimRight(wc, "/")
+	}
+	s.webContext = wc
+	return s
 }
 
 // RegisterRoutes attaches all API endpoints onto a gowok/ngamux HttpServeMux.

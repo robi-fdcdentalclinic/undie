@@ -183,6 +183,18 @@ func TestMCPProtectedResourceMetadataAnd404(t *testing.T) {
 	if rec404.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown MCP OAuth path, got %d", rec404.Code)
 	}
+
+	srvCtx := NewServer(nil, nil, "test-secret").WithWebContext("/sonar/")
+	muxCtx := ngamux.NewHttpServeMux()
+	srvCtx.RegisterRoutes(muxCtx)
+	reqCtx := httptest.NewRequest(http.MethodGet, "/.well-known/oauth-protected-resource", nil)
+	reqCtx.Host = "undie.example.com"
+	reqCtx.Header.Set("X-Forwarded-Proto", "https")
+	recCtx := httptest.NewRecorder()
+	muxCtx.ServeHTTP(recCtx, reqCtx)
+	if recCtx.Code != http.StatusOK || !strings.Contains(recCtx.Body.String(), `"resource":"https://undie.example.com/sonar/api"`) {
+		t.Fatalf("expected web-context metadata, got %d: %s", recCtx.Code, recCtx.Body.String())
+	}
 }
 
 func TestSAMLTestUTF8Decoding(t *testing.T) {

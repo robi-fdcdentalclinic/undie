@@ -71,6 +71,46 @@ func (s *Store) BootstrapDefaults(ctx context.Context, adminPassword string) err
 		}
 	}
 
+	if err := s.seedArchitectureRules(ctx); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// seedArchitectureRules ensures built-in Architecture rules exist and are force-included in "Undie way" profiles.
+func (s *Store) seedArchitectureRules(ctx context.Context) error {
+	archRules := []struct {
+		key      string
+		name     string
+		desc     string
+		severity string
+		minutes  int
+	}{
+		{"arch:cyclic-dependency", "Break cyclic dependency between modules", "Modules should form a directed acyclic graph without circular imports.", "CRITICAL", 30},
+		{"arch:layer-violation", "Respect architectural layer boundaries", "Lower-level packages must not depend on higher-level presentation or API layers.", "MAJOR", 20},
+		{"arch:god-module", "Split overly coupled module with excessive fan-out", "Modules with excessive outbound dependencies should be decomposed.", "MAJOR", 45},
+		{"arch:orphan-module", "Remove or integrate unreferenced module", "Modules with no incoming or outgoing dependencies may be dead code.", "MINOR", 15},
+	}
+
+	for _, r := range archRules {
+		if _, err := s.pool.Exec(ctx, `
+			INSERT INTO rules (key, name, description, severity, issue_type, language, tags, remediation_minutes)
+			VALUES ($1, $2, $3, $4, 'CODE_SMELL', 'generic', ARRAY['architecture', 'sonar-architecture', 'design'], $5)
+			ON CONFLICT (key) DO NOTHING
+		`, r.key, r.name, r.desc, r.severity, r.minutes); err != nil {
+			return fmt.Errorf("seeding architecture rule %s: %w", r.key, err)
+		}
+		if _, err := s.pool.Exec(ctx, `
+			INSERT INTO profile_rules (profile_id, rule_key, active)
+			SELECT qp.id, $1, TRUE
+			FROM quality_profiles qp
+			WHERE qp.name = 'Undie way'
+			ON CONFLICT (profile_id, rule_key) DO UPDATE SET active = TRUE
+		`, r.key); err != nil {
+			return fmt.Errorf("activating architecture rule %s in default profiles: %w", r.key, err)
+		}
+	}
 	return nil
 }
 
