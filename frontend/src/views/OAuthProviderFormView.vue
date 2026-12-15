@@ -215,6 +215,7 @@ onMounted(() => loadExistingProvider())
               <option value="oidc">OIDC</option>
               <option value="github">GitHub</option>
               <option value="gitlab">GitLab</option>
+              <option value="saml">SAML 2.0</option>
             </Select>
           </div>
           <div>

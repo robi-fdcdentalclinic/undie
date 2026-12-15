@@ -187,6 +187,9 @@ func postJSONWithAuth(ctx context.Context, client *http.Client, scm domain.SCMIn
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		if scm.Provider == "gitlab" && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound) {
+			return fmt.Errorf("gitlab token cannot read or comment on project %q (HTTP %d): verify the token has 'api' scope and access to the repository: %s", scm.RepoSlug, resp.StatusCode, strings.TrimSpace(string(msg)))
+		}
 		return fmt.Errorf("%s pr decoration HTTP %d: %s", scm.Provider, resp.StatusCode, string(msg))
 	}
 	return nil

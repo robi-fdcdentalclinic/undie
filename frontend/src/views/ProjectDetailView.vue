@@ -11,8 +11,10 @@ import { useIssueKeyNav } from '../composables/useIssueKeyNav'
 import type {
   Analysis,
   BranchComparison,
+  CBOMReport,
   CETask,
   Component,
+  CWETop25Report,
   Issue,
   IssueChangelogEntry,
   IssueComment,
@@ -25,7 +27,9 @@ import type {
   ProjectQualityProfileAssignment,
   QualityGate,
   QualityProfile,
+  ResolutionHistory,
   Rule,
+  SCAAlert,
 } from '../types'
 import QualityGateBadge from '../components/QualityGateBadge.vue'
 import RatingBadge from '../components/RatingBadge.vue'
@@ -48,6 +52,7 @@ const projectTabs = [
   { id: 'issues', label: 'Issues' },
   { id: 'hotspots', label: 'Security Hotspots' },
   { id: 'code', label: 'Code & Measures' },
+  { id: 'compliance', label: 'Security & Compliance' },
   { id: 'activity', label: 'Activity & Tasks' },
   { id: 'permissions', label: 'Permissions' },
 ] as const
@@ -109,6 +114,11 @@ const permissions = ref<ProjectPermission[]>([])
 const groupPermissions = ref<ProjectGroupPermission[]>([])
 const permForm = ref({ login: '', permission: 'browse' })
 const groupPermForm = ref({ group: '', permission: 'browse' })
+const complianceWindowDays = ref(30)
+const resolutionHistory = ref<ResolutionHistory | null>(null)
+const cweTop25 = ref<CWETop25Report | null>(null)
+const scaAlerts = ref<SCAAlert[]>([])
+const cbomReports = ref<CBOMReport[]>([])
 
 let eventSource: EventSource | null = null
 
@@ -543,10 +553,34 @@ function connectSSE() {
   }
 }
 
+async function loadCompliance() {
+  const q = new URLSearchParams({ project: projectKey.value })
+  if (selectedBranch.value) q.set('branch', selectedBranch.value)
+  const rq = new URLSearchParams(q)
+  rq.set('windowDays', String(complianceWindowDays.value))
+  const [resHist, cweRes, scaRes, cbomRes] = await Promise.all([
+    apiGet<{ resolutionHistory: ResolutionHistory }>(`/api/issues/resolution_history?${rq.toString()}`),
+    apiGet<{ report: CWETop25Report }>(`/api/reports/cwe_top25?${q.toString()}`),
+    apiGet<{ alerts: SCAAlert[] }>(`/api/sca/alerts?${q.toString()}`),
+    apiGet<{ reports: CBOMReport[] }>(`/api/cbom/reports?${q.toString()}`),
+  ])
+  resolutionHistory.value = resHist.resolutionHistory
+  cweTop25.value = cweRes.report
+  scaAlerts.value = scaRes.alerts
+  cbomReports.value = cbomRes.reports
+}
+
+async function downloadCWETop25PDF() {
+  const q = new URLSearchParams({ project: projectKey.value, format: 'pdf' })
+  if (selectedBranch.value) q.set('branch', selectedBranch.value)
+  await downloadWithAuth(`/api/reports/cwe_top25?${q.toString()}`, `cwe-top25-2025-${projectKey.value}.pdf`)
+}
+
 async function loadProjectTab(t: ProjectTab) {
   if (t === 'issues') await loadIssues()
   if (t === 'hotspots') await loadHotspots()
   if (t === 'code') await loadCodeTree()
+  if (t === 'compliance') await loadCompliance()
   if (t === 'activity') await loadActivity()
   if (t === 'permissions') await loadPermissions()
 }
@@ -1097,6 +1131,113 @@ onBeforeUnmount(() => {
         />
         <Card v-else class="border-dashed p-12 text-center text-sm text-muted-foreground shadow-none">
           Select a file from the left tree to inspect source lines, coverage gutters, duplication highlights, and inline issues.
+        </Card>
+      </div>
+    </div>
+
+    <!-- COMPLIANCE TAB -->
+    <div v-if="tab === 'compliance'" class="space-y-4">
+      <Card v-if="resolutionHistory" class="p-4">
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-semibold">Resolution History &amp; MTTR</h3>
+            <p class="text-xs text-muted-foreground">Mean Time To Resolution across {{ resolutionHistory.windowDays }}d window</p>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <Button
+              v-for="d in [7, 30, 90]"
+              :key="d"
+              size="xs"
+              :variant="complianceWindowDays === d ? 'default' : 'outline'"
+              @click="complianceWindowDays = d; loadCompliance()"
+            >
+              {{ d }}d
+            </Button>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+          <div class="rounded border border-border p-2.5">
+            <div class="text-muted-foreground">Window MTTR</div>
+            <div class="mt-1 text-base font-semibold">{{ resolutionHistory.windowAvgMttrHours.toFixed(1) }}h</div>
+          </div>
+          <div class="rounded border border-border p-2.5">
+            <div class="text-muted-foreground">Overall Median MTTR</div>
+            <div class="mt-1 text-base font-semibold">{{ resolutionHistory.medianMttrHours.toFixed(1) }}h</div>
+          </div>
+          <div class="rounded border border-border p-2.5">
+            <div class="text-muted-foreground">Resolved ({{ resolutionHistory.windowDays }}d)</div>
+            <div class="mt-1 text-base font-semibold">{{ resolutionHistory.windowResolved }}</div>
+          </div>
+          <div class="rounded border border-border p-2.5">
+            <div class="text-muted-foreground">Open / Deferred</div>
+            <div class="mt-1 text-base font-semibold">{{ resolutionHistory.openCount }} / {{ resolutionHistory.deferredCount }}</div>
+          </div>
+        </div>
+      </Card>
+
+      <Card class="overflow-hidden">
+        <div class="flex items-center justify-between border-b border-border bg-muted/50 px-4 py-3">
+          <div>
+            <div class="text-sm font-semibold">CWE Top 25 (2025)</div>
+            <div v-if="cweTop25" class="text-xs text-muted-foreground">Total matched findings: {{ cweTop25.totalMatched }}</div>
+          </div>
+          <Button size="xs" variant="outline" @click="downloadCWETop25PDF">Download PDF</Button>
+        </div>
+        <div v-if="cweTop25" class="max-h-72 overflow-y-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-muted/30 text-muted-foreground">
+              <tr>
+                <th class="px-4 py-2 font-medium">Rank</th>
+                <th class="px-4 py-2 font-medium">CWE</th>
+                <th class="px-4 py-2 font-medium">Weakness</th>
+                <th class="px-4 py-2 font-medium">Issues</th>
+                <th class="px-4 py-2 font-medium">SCA</th>
+                <th class="px-4 py-2 font-medium">Total</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+              <tr v-for="e in cweTop25.entries" :key="e.cweId">
+                <td class="px-4 py-1.5 font-mono">#{{ e.rank }}</td>
+                <td class="px-4 py-1.5 font-mono">{{ e.cweId }}</td>
+                <td class="px-4 py-1.5">{{ e.name }}</td>
+                <td class="px-4 py-1.5">{{ e.issueCount }}</td>
+                <td class="px-4 py-1.5">{{ e.scaCount }}</td>
+                <td class="px-4 py-1.5 font-semibold">{{ e.totalCount }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      <div class="grid gap-4 md:grid-cols-2">
+        <Card class="p-4">
+          <h3 class="mb-2 text-sm font-semibold">SCA Security Alerts ({{ scaAlerts.length }})</h3>
+          <div v-if="scaAlerts.length === 0" class="text-xs text-muted-foreground">No CycloneDX vulnerability alerts recorded.</div>
+          <ul v-else class="space-y-2 text-xs">
+            <li v-for="a in scaAlerts" :key="a.id" class="rounded border border-border p-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-semibold">{{ a.packageName }} {{ a.packageVersion }}</span>
+                <Badge variant="outline">{{ a.severity }}</Badge>
+              </div>
+              <div class="mt-1 text-muted-foreground">
+                {{ a.cveId }} <span v-if="a.casaCategory">· {{ a.casaCategory }}</span>
+                <span v-if="a.prNumber">· PR #{{ a.prNumber }}</span>
+              </div>
+            </li>
+          </ul>
+        </Card>
+
+        <Card class="p-4">
+          <h3 class="mb-2 text-sm font-semibold">CycloneDX / CBOM Reports ({{ cbomReports.length }})</h3>
+          <div v-if="cbomReports.length === 0" class="text-xs text-muted-foreground">No CycloneDX SBOM/CBOM reports submitted yet.</div>
+          <ul v-else class="space-y-2 text-xs">
+            <li v-for="r in cbomReports" :key="r.id" class="rounded border border-border p-2">
+              <div class="flex items-center justify-between">
+                <span class="font-semibold">{{ r.bomFormat }} {{ r.specVersion }}</span>
+                <span class="text-muted-foreground">{{ r.componentCount }} components · {{ r.cryptoAssetCount }} crypto</span>
+              </div>
+            </li>
+          </ul>
         </Card>
       </div>
     </div>

@@ -50,6 +50,8 @@ func NewServer(s *store.Store, engine *ce.Engine, authSecret string) *Server {
 // RegisterRoutes attaches all API endpoints onto a gowok/ngamux HttpServeMux.
 func (s *Server) RegisterRoutes(mux *ngamux.HttpServeMux) {
 	mux.Get("/metrics", gowok.Web.Handler.Handler(s.handlePrometheusMetrics))
+	mux.Get("/.well-known/oauth-protected-resource", gowok.Web.Handler.Handler(s.handleMCPProtectedResourceMetadata))
+	mux.Get("/.well-known/oauth-protected-resource/{path}", gowok.Web.Handler.Handler(s.handleMCPProtectedResourceNotFound))
 	registerOpenAPIDocs(mux)
 
 	apiGroup := mux.Group("/api")
@@ -75,6 +77,7 @@ func (s *Server) RegisterRoutes(mux *ngamux.HttpServeMux) {
 	apiGroup.Get("/oauth/list", gowok.Web.Handler.Handler(s.handleAdminListOAuthProviders), s.requirePolicy("oauth", policy.ActionCreate))
 	apiGroup.Post("/oauth/save", gowok.Web.Handler.Handler(s.handleAdminSaveOAuthProvider), s.requirePolicy("oauth", policy.ActionCreate))
 	apiGroup.Post("/oauth/delete", gowok.Web.Handler.Handler(s.handleAdminDeleteOAuthProvider), s.requirePolicy("oauth", policy.ActionDelete))
+	apiGroup.Post("/auth/saml/test", gowok.Web.Handler.Handler(s.handleSAMLTest), s.requirePolicy("oauth", policy.ActionCreate))
 
 	// Users & Tokens
 	apiGroup.Get("/users/search", gowok.Web.Handler.Handler(s.handleListUsers), s.requireAuth)
@@ -127,6 +130,7 @@ func (s *Server) RegisterRoutes(mux *ngamux.HttpServeMux) {
 	apiGroup.Get("/issues/search", gowok.Web.Handler.Handler(s.handleSearchIssues), s.optionalAuth)
 	apiGroup.Get("/issues/export", gowok.Web.Handler.Handler(s.handleExportIssues), s.optionalAuth)
 	apiGroup.Get("/issues/show", gowok.Web.Handler.Handler(s.handleGetIssue), s.optionalAuth)
+	apiGroup.Get("/issues/resolution_history", gowok.Web.Handler.Handler(s.handleResolutionHistory), s.optionalAuth)
 	apiGroup.Post("/issues/do_transition", gowok.Web.Handler.Handler(s.handleIssueTransition), s.requireAuth)
 	apiGroup.Post("/issues/assign", gowok.Web.Handler.Handler(s.handleIssueAssign), s.requireAuth)
 	apiGroup.Post("/issues/set_severity", gowok.Web.Handler.Handler(s.handleIssueSeverity), s.requireAuth)
@@ -160,17 +164,25 @@ func (s *Server) RegisterRoutes(mux *ngamux.HttpServeMux) {
 	apiGroup.Post("/qualityprofiles/select", gowok.Web.Handler.Handler(s.handleSelectProjectProfile), s.requireAuth)
 
 	// Webhooks & SCM PR Decoration
-	apiGroup.Get("/webhooks/list", gowok.Web.Handler.Handler(s.handleListWebhooks), s.requireAuth)
+	apiGroup.Get("/webhooks/list", gowok.Web.Handler.Handler(s.handleListWebhooks), s.requirePolicy("webhooks", policy.ActionCreate))
 	apiGroup.Post("/webhooks/create", gowok.Web.Handler.Handler(s.handleCreateWebhook), s.requirePolicy("webhooks", policy.ActionCreate))
 	apiGroup.Post("/webhooks/update", gowok.Web.Handler.Handler(s.handleUpdateWebhook), s.requirePolicy("webhooks", policy.ActionUpdate))
 	apiGroup.Post("/webhooks/delete", gowok.Web.Handler.Handler(s.handleDeleteWebhook), s.requirePolicy("webhooks", policy.ActionDelete))
-	apiGroup.Get("/webhooks/deliveries", gowok.Web.Handler.Handler(s.handleListWebhookDeliveries), s.requireAuth)
-	apiGroup.Get("/scm/list", gowok.Web.Handler.Handler(s.handleListSCM), s.requireAuth)
+	apiGroup.Get("/webhooks/deliveries", gowok.Web.Handler.Handler(s.handleListWebhookDeliveries), s.requirePolicy("webhooks", policy.ActionCreate))
+	apiGroup.Get("/scm/list", gowok.Web.Handler.Handler(s.handleListSCM), s.requirePolicy("scm", policy.ActionCreate))
 	apiGroup.Post("/scm/create", gowok.Web.Handler.Handler(s.handleCreateSCM), s.requirePolicy("scm", policy.ActionCreate))
 	apiGroup.Post("/scm/delete", gowok.Web.Handler.Handler(s.handleDeleteSCM), s.requirePolicy("scm", policy.ActionDelete))
 
 	// Portfolios
 	apiGroup.Get("/portfolios/list", gowok.Web.Handler.Handler(s.handleListPortfolios), s.optionalAuth)
+	apiGroup.Get("/portfolios/history", gowok.Web.Handler.Handler(s.handlePortfolioHistory), s.optionalAuth)
+
+	// SCA, CBOM, Architecture & Compliance Reports
+	apiGroup.Get("/sca/alerts", gowok.Web.Handler.Handler(s.handleListSCAAlerts), s.optionalAuth)
+	apiGroup.Get("/sca/ttr_history", gowok.Web.Handler.Handler(s.handleSCATTRHistory), s.optionalAuth)
+	apiGroup.Get("/cbom/reports", gowok.Web.Handler.Handler(s.handleListCBOMReports), s.optionalAuth)
+	apiGroup.Get("/architecture/models", gowok.Web.Handler.Handler(s.handleListArchOrgModels), s.optionalAuth)
+	apiGroup.Get("/reports/cwe_top25", gowok.Web.Handler.Handler(s.handleCWETop25Report), s.optionalAuth)
 	apiGroup.Post("/portfolios/create", gowok.Web.Handler.Handler(s.handleCreatePortfolio), s.requirePolicy("portfolios", policy.ActionCreate))
 	apiGroup.Post("/portfolios/delete", gowok.Web.Handler.Handler(s.handleDeletePortfolio), s.requirePolicy("portfolios", policy.ActionDelete))
 	apiGroup.Post("/portfolios/add_project", gowok.Web.Handler.Handler(s.handlePortfolioAddProject), s.requirePolicy("portfolios", policy.ActionUpdate))

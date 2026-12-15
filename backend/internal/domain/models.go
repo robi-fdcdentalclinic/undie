@@ -459,6 +459,15 @@ type Notification struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
+// ScanAttribution records who/what submitted an analysis (e.g. Hunter, CI agent, CLI).
+type ScanAttribution struct {
+	Agent      string `json:"agent,omitempty" mod:"trim"`
+	AgentID    string `json:"agentId,omitempty" mod:"trim"`
+	HunterID   string `json:"hunterId,omitempty" mod:"trim"`
+	Trigger    string `json:"trigger,omitempty" mod:"trim"`
+	Repository string `json:"repository,omitempty" mod:"trim"`
+}
+
 // ReportPayload is the canonical analysis submission payload processed by the Compute Engine.
 type ReportPayload struct {
 	ProjectKey     string             `json:"projectKey" mod:"trim" validate:"required"`
@@ -467,9 +476,132 @@ type ReportPayload struct {
 	Revision       string             `json:"revision,omitempty" mod:"trim"`
 	PRNumber       string             `json:"prNumber,omitempty" mod:"trim"`
 	PRTargetBranch string             `json:"prTargetBranch,omitempty" mod:"trim"`
+	Attribution    *ScanAttribution   `json:"attribution,omitempty"`
+	BOM            json.RawMessage    `json:"bom,omitempty"`
+	Architecture   *ArchOrgModelInput `json:"architecture,omitempty"`
 	Files          []ReportFile       `json:"files,omitempty"`
 	Issues         []ReportIssue      `json:"issues,omitempty"`
 	Metrics        map[string]float64 `json:"metrics,omitempty"`
+}
+
+type CBOMReport struct {
+	ID                string         `json:"id"`
+	ProjectID         string         `json:"projectId"`
+	BranchID          string         `json:"branchId"`
+	SnapshotID        string         `json:"snapshotId,omitempty"`
+	BOMFormat         string         `json:"bomFormat"`
+	SpecVersion       string         `json:"specVersion"`
+	SerialNumber      string         `json:"serialNumber,omitempty"`
+	ComponentCount    int            `json:"componentCount"`
+	CryptoAssetCount  int            `json:"cryptoAssetCount"`
+	AlgorithmsSummary map[string]int `json:"algorithmsSummary"`
+	CreatedAt         time.Time      `json:"createdAt"`
+}
+
+type SCAAlert struct {
+	ID             string     `json:"id"`
+	ProjectID      string     `json:"projectId"`
+	BranchID       string     `json:"branchId"`
+	SnapshotID     string     `json:"snapshotId,omitempty"`
+	PackageName    string     `json:"packageName"`
+	PackageVersion string     `json:"packageVersion"`
+	PURL           string     `json:"purl,omitempty"`
+	CVEID          string     `json:"cveId"`
+	CWEIDs         []string   `json:"cweIds"`
+	CASACategory   string     `json:"casaCategory,omitempty"`
+	Severity       string     `json:"severity"`
+	Status         string     `json:"status"`
+	PRNumber       string     `json:"prNumber,omitempty"`
+	PRBranch       string     `json:"prBranch,omitempty"`
+	PRTarget       string     `json:"prTarget,omitempty"`
+	Description    string     `json:"description,omitempty"`
+	ResolvedAt     *time.Time `json:"resolvedAt,omitempty"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	UpdatedAt      time.Time  `json:"updatedAt"`
+}
+
+type SCATTRHistoryPoint struct {
+	ID                  string    `json:"id"`
+	RecordedAt          time.Time `json:"recordedAt"`
+	WindowDays          int       `json:"windowDays"`
+	AvgTTRHours         float64   `json:"avgTTRHours"`
+	RecentResolvedCount int       `json:"recentResolvedCount"`
+	RecentAvgTTRHours   float64   `json:"recentAvgTTRHours"`
+}
+
+type ResolutionHistory struct {
+	ProjectKey          string    `json:"projectKey"`
+	Branch              string    `json:"branch"`
+	WindowDays          int       `json:"windowDays"`
+	Since               time.Time `json:"since"`
+	TotalResolved       int       `json:"totalResolved"`
+	WindowResolved      int       `json:"windowResolved"`
+	AvgMTTRHours        float64   `json:"avgMttrHours"`
+	WindowAvgMTTRHours  float64   `json:"windowAvgMttrHours"`
+	MedianMTTRHours     float64   `json:"medianMttrHours"`
+	OpenCount           int       `json:"openCount"`
+	DeferredCount       int       `json:"deferredCount"`
+}
+
+type IssueCountLatest struct {
+	BranchID       string    `json:"branchId"`
+	ProjectID      string    `json:"projectId"`
+	OpenCount      int       `json:"openCount"`
+	ConfirmedCount int       `json:"confirmedCount"`
+	ReopenedCount  int       `json:"reopenedCount"`
+	DeferredCount  int       `json:"deferredCount"`
+	ResolvedCount  int       `json:"resolvedCount"`
+	ClosedCount    int       `json:"closedCount"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+}
+
+type PortfolioHistoryPoint struct {
+	ID            string    `json:"id"`
+	PortfolioID   string    `json:"portfolioId"`
+	RecordedAt    time.Time `json:"recordedAt"`
+	OpenCount     int       `json:"openCount"`
+	ResolvedCount int       `json:"resolvedCount"`
+	DeferredCount int       `json:"deferredCount"`
+	BlockerCount  int       `json:"blockerCount"`
+	CriticalCount int       `json:"criticalCount"`
+}
+
+type ArchOrgModelInput struct {
+	ModelVersion string   `json:"modelVersion,omitempty"`
+	Modules      []string `json:"modules,omitempty"`
+	Dependencies [][2]string `json:"dependencies,omitempty"`
+	Cycles       [][]string  `json:"cycles,omitempty"`
+}
+
+type ArchOrgModel struct {
+	ID              string          `json:"id"`
+	ProjectID       string          `json:"projectId"`
+	BranchID        string          `json:"branchId"`
+	SnapshotID      string          `json:"snapshotId,omitempty"`
+	ModelVersion    string          `json:"modelVersion"`
+	ModuleCount     int             `json:"moduleCount"`
+	DependencyCount int             `json:"dependencyCount"`
+	CycleCount      int             `json:"cycleCount"`
+	ModelJSON       json.RawMessage `json:"modelJson,omitempty"`
+	CreatedAt       time.Time       `json:"createdAt"`
+}
+
+type CWETop25Entry struct {
+	Rank       int    `json:"rank"`
+	CWEID      string `json:"cweId"`
+	Name       string `json:"name"`
+	IssueCount int    `json:"issueCount"`
+	SCACount   int    `json:"scaCount"`
+	TotalCount int    `json:"totalCount"`
+}
+
+type CWETop25Report struct {
+	ProjectKey   string          `json:"projectKey"`
+	Branch       string          `json:"branch"`
+	Year         int             `json:"year"`
+	GeneratedAt  time.Time       `json:"generatedAt"`
+	TotalMatched int             `json:"totalMatched"`
+	Entries      []CWETop25Entry `json:"entries"`
 }
 
 type ReportFile struct {

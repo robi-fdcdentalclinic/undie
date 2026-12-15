@@ -165,7 +165,7 @@ export interface OAuthProvider {
   id?: string
   name: string
   displayName: string
-  providerType: 'custom_oauth2' | 'oidc' | 'github' | 'gitlab'
+  providerType: 'custom_oauth2' | 'oidc' | 'github' | 'gitlab' | 'saml'
   authUrl: string
   tokenUrl: string
   userinfoUrl: string
@@ -376,4 +376,75 @@ export interface WebhookDelivery {
   responseBody: string
   success: boolean
   deliveredAt: string
+}
+
+export interface SCAAlert {
+  id: string
+  packageName: string
+  packageVersion: string
+  purl?: string
+  cveId: string
+  cweIds: string[]
+  casaCategory?: string
+  severity: Severity
+  status: 'OPEN' | 'RESOLVED' | 'DISMISSED'
+  prNumber?: string
+  prBranch?: string
+  prTarget?: string
+  description?: string
+  createdAt: string
+}
+
+export interface CBOMReport {
+  id: string
+  bomFormat: string
+  specVersion: string
+  serialNumber?: string
+  componentCount: number
+  cryptoAssetCount: number
+  algorithmsSummary: Record<string, number>
+  createdAt: string
+}
+
+export interface ResolutionHistory {
+  projectKey: string
+  branch: string
+  windowDays: number
+  since: string
+  totalResolved: number
+  windowResolved: number
+  avgMttrHours: number
+  windowAvgMttrHours: number
+  medianMttrHours: number
+  openCount: number
+  deferredCount: number
+}
+
+export interface CWETop25Entry {
+  rank: number
+  cweId: string
+  name: string
+  issueCount: number
+  scaCount: number
+  totalCount: number
+}
+
+export interface CWETop25Report {
+  projectKey: string
+  branch: string
+  year: number
+  generatedAt: string
+  totalMatched: number
+  entries: CWETop25Entry[]
+}
+
+export interface PortfolioHistoryPoint {
+  id: string
+  portfolioId: string
+  recordedAt: string
+  openCount: number
+  resolvedCount: number
+  deferredCount: number
+  blockerCount: number
+  criticalCount: number
 }

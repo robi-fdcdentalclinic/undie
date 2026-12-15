@@ -19,6 +19,7 @@ type scannerFileConfig struct {
 	Sources      string   `yaml:"sources"`
 	Exclude      []string `yaml:"exclude"`
 	SARIF        []string `yaml:"sarif"`
+	BOM          string   `yaml:"bom"`
 	Issues       string   `yaml:"issues"`
 	CoverProfile string   `yaml:"coverprofile"`
 	Module       string   `yaml:"module"`

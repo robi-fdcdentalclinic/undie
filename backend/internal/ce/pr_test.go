@@ -105,3 +105,21 @@ func TestPostPRDecorationGitHubAndGitLab(t *testing.T) {
 		t.Fatalf("unexpected azure devops path: %s", gotPath)
 	}
 }
+
+func TestPostPRDecorationGitLabPermissionError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"403 Forbidden"}`))
+	}))
+	defer srv.Close()
+
+	err := PostPRDecoration(context.Background(), srv.Client(), domain.SCMIntegration{
+		Provider: "gitlab",
+		RepoSlug: "acme/private-repo",
+		APIURL:   srv.URL,
+		Token:    "glpat_limited",
+	}, "12", "summary")
+	if err == nil || !strings.Contains(err.Error(), "gitlab token cannot read or comment on project") {
+		t.Fatalf("expected clear gitlab permission error, got: %v", err)
+	}
+}

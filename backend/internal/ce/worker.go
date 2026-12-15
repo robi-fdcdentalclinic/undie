@@ -252,12 +252,19 @@ func (e *Engine) executeTask(ctx context.Context, task *domain.CETask) error {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	attrJSON := []byte("{}")
+	if payload.Attribution != nil {
+		if b, err := json.Marshal(payload.Attribution); err == nil {
+			attrJSON = b
+		}
+	}
+
 	var analysisID string
 	err = tx.QueryRow(ctx, `
-		INSERT INTO analyses (project_id, branch_id, revision, status)
-		VALUES ($1::uuid, $2::uuid, $3, 'SUCCESS')
+		INSERT INTO analyses (project_id, branch_id, revision, status, scan_attribution)
+		VALUES ($1::uuid, $2::uuid, $3, 'SUCCESS', $4::jsonb)
 		RETURNING id::text
-	`, project.ID, branch.ID, payload.Revision).Scan(&analysisID)
+	`, project.ID, branch.ID, payload.Revision, string(attrJSON)).Scan(&analysisID)
 	if err != nil {
 		return fmt.Errorf("inserting analysis: %w", err)
 	}
@@ -762,6 +769,10 @@ func (e *Engine) executeTask(ctx context.Context, task *domain.CETask) error {
 		return fmt.Errorf("updating branch status: %w", err)
 	}
 
+	if err := persistParityArtifacts(ctx, tx, project.ID, branch.ID, branch.Name, analysisID, payload); err != nil {
+		return err
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("committing ce tx: %w", err)
 	}
@@ -1032,4 +1043,123 @@ func maintainabilityRating(debtMinutes, ncloc int) float64 {
 	default:
 		return 5
 	}
+}
+
+
+func persistParityArtifacts(ctx context.Context, tx pgx.Tx, projectID, branchID, branchName, analysisID string, payload domain.ReportPayload) error {
+	// 1. Reconcile issue_count_latest for the branch.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO issue_count_latest (branch_id, project_id, open_count, confirmed_count, reopened_count, deferred_count, resolved_count, closed_count, updated_at)
+		SELECT
+			$1::uuid,
+			$2::uuid,
+			COUNT(*) FILTER (WHERE status = 'OPEN'),
+			COUNT(*) FILTER (WHERE status = 'CONFIRMED'),
+			COUNT(*) FILTER (WHERE status = 'REOPENED'),
+			COUNT(*) FILTER (WHERE status = 'DEFERRED'),
+			COUNT(*) FILTER (WHERE status = 'RESOLVED'),
+			COUNT(*) FILTER (WHERE status = 'CLOSED'),
+			NOW()
+		FROM issues
+		WHERE branch_id = $1::uuid
+		ON CONFLICT (branch_id) DO UPDATE SET
+			open_count = EXCLUDED.open_count,
+			confirmed_count = EXCLUDED.confirmed_count,
+			reopened_count = EXCLUDED.reopened_count,
+			deferred_count = EXCLUDED.deferred_count,
+			resolved_count = EXCLUDED.resolved_count,
+			closed_count = EXCLUDED.closed_count,
+			updated_at = NOW()
+	`, branchID, projectID); err != nil {
+		return fmt.Errorf("upserting issue_count_latest: %w", err)
+	}
+
+	// 2. Roll up portfolio_issue_history from default/main branch history for all containing portfolios.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO portfolio_issue_history (portfolio_id, recorded_at, open_count, resolved_count, deferred_count, blocker_count, critical_count)
+		SELECT
+			pp.portfolio_id,
+			NOW(),
+			COALESCE(SUM(CASE WHEN i.status IN ('OPEN', 'CONFIRMED', 'REOPENED') THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN i.status IN ('RESOLVED', 'CLOSED') THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN i.status = 'DEFERRED' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN i.status IN ('OPEN', 'CONFIRMED', 'REOPENED') AND i.severity = 'BLOCKER' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN i.status IN ('OPEN', 'CONFIRMED', 'REOPENED') AND i.severity = 'CRITICAL' THEN 1 ELSE 0 END), 0)
+		FROM portfolio_projects pp
+		JOIN portfolio_projects member ON member.portfolio_id = pp.portfolio_id
+		JOIN projects pr ON pr.id = member.project_id
+		JOIN project_branches pb ON pb.project_id = pr.id AND pb.name = pr.default_branch
+		LEFT JOIN issues i ON i.branch_id = pb.id
+		WHERE pp.project_id = $1::uuid
+		GROUP BY pp.portfolio_id
+	`, projectID); err != nil {
+		return fmt.Errorf("rolling up portfolio_issue_history: %w", err)
+	}
+
+	// 3. Persist CycloneDX SBOM/CBOM + SCA alerts + SCA TTR history if BOM is present.
+	if len(payload.BOM) > 0 {
+		parsed, err := report.ParseCycloneDX(payload.BOM)
+		if err != nil {
+			return fmt.Errorf("parsing CycloneDX BOM: %w", err)
+		}
+		algoJSON, _ := json.Marshal(parsed.AlgorithmsSummary)
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO cbom_reports (project_id, branch_id, analysis_id, bom_format, spec_version, serial_number, component_count, crypto_asset_count, algorithms_summary, report_json)
+			VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb)
+		`, projectID, branchID, analysisID, parsed.BOMFormat, parsed.SpecVersion, parsed.SerialNumber, parsed.ComponentCount, parsed.CryptoAssetCount, string(algoJSON), string(payload.BOM)); err != nil {
+			return fmt.Errorf("inserting cbom_report: %w", err)
+		}
+
+		for _, a := range parsed.Alerts {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO sca_alerts (project_id, branch_id, analysis_id, package_name, package_version, purl, cve_id, cwe_ids, casa_category, severity, status, pr_number, pr_branch, pr_target, description)
+				VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, $9, $10, 'OPEN', $11, $12, $13, $14)
+				ON CONFLICT (branch_id, package_name, package_version, cve_id) DO UPDATE SET
+					analysis_id = EXCLUDED.analysis_id,
+					cwe_ids = EXCLUDED.cwe_ids,
+					casa_category = EXCLUDED.casa_category,
+					severity = EXCLUDED.severity,
+					pr_number = CASE WHEN EXCLUDED.pr_number <> '' THEN EXCLUDED.pr_number ELSE sca_alerts.pr_number END,
+					pr_branch = CASE WHEN EXCLUDED.pr_branch <> '' THEN EXCLUDED.pr_branch ELSE sca_alerts.pr_branch END,
+					pr_target = CASE WHEN EXCLUDED.pr_target <> '' THEN EXCLUDED.pr_target ELSE sca_alerts.pr_target END,
+					description = EXCLUDED.description,
+					updated_at = NOW()
+			`, projectID, branchID, analysisID, a.PackageName, a.PackageVersion, a.PURL, a.CVEID, a.CWEIDs, a.CASACategory, a.Severity, payload.PRNumber, branchName, payload.PRTargetBranch, a.Description); err != nil {
+				return fmt.Errorf("upserting sca_alert: %w", err)
+			}
+		}
+
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO sca_ttr_history (project_id, branch_id, recorded_at, window_days, avg_ttr_hours, recent_resolved_count, recent_avg_ttr_hours)
+			SELECT
+				$1::uuid,
+				$2::uuid,
+				NOW(),
+				30,
+				COALESCE(AVG(EXTRACT(EPOCH FROM (resolved_at - created_at)) / 3600.0) FILTER (WHERE resolved_at IS NOT NULL), 0),
+				COUNT(*) FILTER (WHERE resolved_at >= NOW() - INTERVAL '30 days'),
+				COALESCE(AVG(EXTRACT(EPOCH FROM (resolved_at - created_at)) / 3600.0) FILTER (WHERE resolved_at >= NOW() - INTERVAL '30 days'), 0)
+			FROM sca_alerts
+			WHERE branch_id = $2::uuid
+		`, projectID, branchID); err != nil {
+			return fmt.Errorf("inserting sca_ttr_history: %w", err)
+		}
+	}
+
+	// 4. Persist Architecture Organization Model if provided.
+	if payload.Architecture != nil {
+		archJSON, _ := json.Marshal(payload.Architecture)
+		ver := payload.Architecture.ModelVersion
+		if ver == "" {
+			ver = "1.0"
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO arch_org_models (project_id, branch_id, analysis_id, model_version, module_count, dependency_count, cycle_count, model_json)
+			VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8::jsonb)
+		`, projectID, branchID, analysisID, ver, len(payload.Architecture.Modules), len(payload.Architecture.Dependencies), len(payload.Architecture.Cycles), string(archJSON)); err != nil {
+			return fmt.Errorf("inserting arch_org_model: %w", err)
+		}
+	}
+
+	return nil
 }

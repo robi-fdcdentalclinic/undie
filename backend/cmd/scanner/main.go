@@ -44,7 +44,10 @@ func main() {
 	prTarget := flag.String("pr-target", "main", "Pull Request target branch for New Code comparison")
 	srcDir := flag.String("sources", ".", "Root directory to collect source files from")
 	sarifPaths := flag.String("sarif", "", "Comma-separated paths to SARIF 2.1.0 report files")
+	bomPath := flag.String("bom", "", "Path to CycloneDX 1.4-1.7 SBOM/CBOM JSON file")
 	issuesPath := flag.String("issues", "", "Path to generic ReportIssue JSON array file")
+	attributionAgent := flag.String("attribution-agent", os.Getenv("UNDIE_SCANNER_AGENT"), "Scanner/Hunter agent name for scan attribution")
+	hunterID := flag.String("hunter-id", os.Getenv("UNDIE_HUNTER_ID"), "Hunter scan attribution ID")
 	coverProfile := flag.String("coverprofile", "", "Path to Go coverage profile (go test -coverprofile)")
 	goModule := flag.String("module", "", "Optional Go module prefix to strip from coverprofile paths")
 	lcovPath := flag.String("lcov", "", "Path to LCOV coverage report (lcov.info)")
@@ -92,6 +95,9 @@ func main() {
 		}
 		if !setFlags["sarif"] && len(fileCfg.SARIF) > 0 {
 			*sarifPaths = strings.Join(fileCfg.SARIF, ",")
+		}
+		if !setFlags["bom"] && strings.TrimSpace(fileCfg.BOM) != "" {
+			*bomPath = fileCfg.BOM
 		}
 		if !setFlags["issues"] && strings.TrimSpace(fileCfg.Issues) != "" {
 			*issuesPath = fileCfg.Issues
@@ -267,12 +273,42 @@ func main() {
 		metrics["duplicated_lines_density"] = *duplication
 	}
 
+	var bomRaw json.RawMessage
+	if strings.TrimSpace(*bomPath) != "" {
+		raw, err := os.ReadFile(strings.TrimSpace(*bomPath))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error reading bom %s: %v\n", *bomPath, err)
+			os.Exit(1)
+		}
+		if _, err := report.ParseCycloneDX(raw); err != nil {
+			fmt.Fprintf(os.Stderr, "error parsing bom %s: %v\n", *bomPath, err)
+			os.Exit(1)
+		}
+		bomRaw = raw
+	}
+
+	var attribution *domain.ScanAttribution
+	agentName := strings.TrimSpace(*attributionAgent)
+	if agentName == "" && os.Getenv("GITHUB_ACTIONS") == "true" {
+		agentName = "github-actions"
+	}
+	if agentName != "" || strings.TrimSpace(*hunterID) != "" {
+		attribution = &domain.ScanAttribution{
+			Agent:      agentName,
+			HunterID:   strings.TrimSpace(*hunterID),
+			Trigger:    strings.TrimSpace(os.Getenv("GITHUB_EVENT_NAME")),
+			Repository: strings.TrimSpace(os.Getenv("GITHUB_REPOSITORY")),
+		}
+	}
+
 	payload := domain.ReportPayload{
 		ProjectKey:     strings.TrimSpace(ci.ProjectKey),
 		ProjectName:    strings.TrimSpace(ci.ProjectName),
 		Branch:         strings.TrimSpace(ci.Branch),
 		Revision:       strings.TrimSpace(ci.Revision),
 		PRNumber:       strings.TrimSpace(ci.PRNumber),
+		Attribution:    attribution,
+		BOM:            bomRaw,
 		PRTargetBranch: strings.TrimSpace(ci.PRTarget),
 		Files:          files,
 		Issues:         allIssues,

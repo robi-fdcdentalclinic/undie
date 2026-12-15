@@ -158,3 +158,48 @@ func TestResolveComponentQualifiers(t *testing.T) {
 		t.Fatalf("expected omitted filters not to short-circuit, got quals=%v short=%v", quals, short)
 	}
 }
+
+func TestMCPProtectedResourceMetadataAnd404(t *testing.T) {
+	srv := NewServer(nil, nil, "test-secret")
+	mux := ngamux.NewHttpServeMux()
+	srv.RegisterRoutes(mux)
+
+	req := httptest.NewRequest(http.MethodGet, "/.well-known/oauth-protected-resource", nil)
+	req.Host = "undie.example.com"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"resource":"https://undie.example.com/api"`) {
+		t.Fatalf("unexpected metadata body: %s", rec.Body.String())
+	}
+
+	req404 := httptest.NewRequest(http.MethodGet, "/.well-known/oauth-protected-resource/unknown", nil)
+	rec404 := httptest.NewRecorder()
+	mux.ServeHTTP(rec404, req404)
+	if rec404.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown MCP OAuth path, got %d", rec404.Code)
+	}
+}
+
+func TestSAMLTestUTF8Decoding(t *testing.T) {
+	srv := NewServer(nil, nil, "test-secret")
+
+	// Valid UTF-8 base64: "<samlp:Response>José</samlp:Response>" -> PHNhbWxwOlJlc3BvbnNlPkpvc8OpPC9zYW1scDpSZXNwb25zZT4=
+	validReq := httptest.NewRequest(http.MethodPost, "/api/auth/saml/test", strings.NewReader(`{"samlResponse":"PHNhbWxwOlJlc3BvbnNlPkpvc8OpPC9zYW1scDpSZXNwb25zZT4="}`))
+	validRec := httptest.NewRecorder()
+	_ = srv.handleSAMLTest(web.NewCtx(validRec, validReq))
+	if validRec.Code != http.StatusOK || !strings.Contains(validRec.Body.String(), "José") {
+		t.Fatalf("expected 200 with UTF-8 payload, got %d: %s", validRec.Code, validRec.Body.String())
+	}
+
+	// Invalid UTF-8 bytes (0xff 0xfe) -> //4=
+	badReq := httptest.NewRequest(http.MethodPost, "/api/auth/saml/test", strings.NewReader(`{"samlResponse":"//4="}`))
+	badRec := httptest.NewRecorder()
+	_ = srv.handleSAMLTest(web.NewCtx(badRec, badReq))
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid UTF-8 SAMLResponse, got %d", badRec.Code)
+	}
+}
