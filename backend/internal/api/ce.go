@@ -21,15 +21,16 @@ func (s *Server) handleCESubmit(ctx *web.Ctx) error {
 
 func (s *Server) handleCESubmitSARIF(ctx *web.Ctx) error {
 	var req struct {
-		ProjectKey     string              `json:"projectKey" mod:"trim" validate:"required"`
-		ProjectName    string              `json:"projectName" mod:"trim"`
-		Branch         string              `json:"branch" mod:"trim"`
-		Revision       string              `json:"revision" mod:"trim"`
-		PRNumber       string              `json:"prNumber" mod:"trim"`
-		PRTargetBranch string              `json:"prTargetBranch" mod:"trim"`
-		Files          []domain.ReportFile `json:"files"`
-		Metrics        map[string]float64  `json:"metrics"`
-		SARIF          json.RawMessage     `json:"sarif" validate:"required"`
+		ProjectKey     string                  `json:"projectKey" mod:"trim" validate:"required"`
+		ProjectName    string                  `json:"projectName" mod:"trim"`
+		Branch         string                  `json:"branch" mod:"trim"`
+		Revision       string                  `json:"revision" mod:"trim"`
+		PRNumber       string                  `json:"prNumber" mod:"trim"`
+		PRTargetBranch string                  `json:"prTargetBranch" mod:"trim"`
+		Files          []domain.ReportFile     `json:"files"`
+		Metrics        map[string]float64      `json:"metrics"`
+		Attribution    *domain.ScanAttribution `json:"attribution"`
+		SARIF          json.RawMessage         `json:"sarif" validate:"required"`
 	}
 	if !validateJSON(ctx, &req) {
 		return nil
@@ -48,6 +49,7 @@ func (s *Server) handleCESubmitSARIF(ctx *web.Ctx) error {
 		Files:          req.Files,
 		Issues:         issues,
 		Metrics:        req.Metrics,
+		Attribution:    req.Attribution,
 	}
 	return s.enqueuePayload(ctx, payload)
 }
@@ -79,7 +81,13 @@ func (s *Server) enqueuePayload(ctx *web.Ctx, payload domain.ReportPayload) erro
 	if err != nil {
 		return writeDomainErr(ctx, err)
 	}
-	task, err := s.store.EnqueueCETask(ctx, proj.ID, payload.Branch, "REPORT", raw)
+	attrJSON := []byte("{}")
+	if payload.Attribution != nil {
+		if b, err := json.Marshal(payload.Attribution); err == nil {
+			attrJSON = b
+		}
+	}
+	task, err := s.store.EnqueueCETask(ctx, proj.ID, payload.Branch, "REPORT", raw, attrJSON)
 	if err != nil {
 		return writeDomainErr(ctx, err)
 	}
@@ -127,6 +135,19 @@ func (s *Server) handleCEActivity(ctx *web.Ctx) error {
 
 func (s *Server) handleCEEvents(ctx *web.CtxSse) {
 	projectFilter := strings.TrimSpace(ctx.Req().Query("project"))
+	u := currentUser(ctx)
+	if u == nil {
+		if tok := strings.TrimSpace(ctx.Req().Query("token")); tok != "" {
+			u = s.resolveUserFromToken(ctx, tok)
+		}
+	}
+	if projectFilter != "" {
+		allowed, err := s.store.CanAccessProject(ctx, u, projectFilter, "browse")
+		if err != nil || !allowed {
+			_ = ctx.Emit("error", []byte(`{"error":"forbidden"}`))
+			return
+		}
+	}
 	ch := s.ce.Subscribe()
 	defer s.ce.Unsubscribe(ch)
 
@@ -148,6 +169,11 @@ func (s *Server) handleCEEvents(ctx *web.CtxSse) {
 			}
 			if projectFilter != "" && ev.ProjectKey != projectFilter {
 				continue
+			}
+			if projectFilter == "" && ev.ProjectKey != "" {
+				if allowed, err := s.store.CanAccessProject(ctx, u, ev.ProjectKey, "browse"); err != nil || !allowed {
+					continue
+				}
 			}
 			b, err := json.Marshal(ev)
 			if err != nil {

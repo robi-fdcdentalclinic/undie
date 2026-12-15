@@ -71,6 +71,7 @@ func (s *Server) RegisterRoutes(mux *ngamux.HttpServeMux) {
 	apiGroup.Get("/authentication/oauth/providers", gowok.Web.Handler.Handler(s.handleListPublicOAuthProviders))
 	apiGroup.Get("/authentication/oauth/start", gowok.Web.Handler.Handler(s.handleOAuthStart))
 	apiGroup.Get("/authentication/oauth/callback", gowok.Web.Handler.Handler(s.handleOAuthCallback))
+	apiGroup.Post("/authentication/saml/acs", gowok.Web.Handler.Handler(s.handleSAMLACS))
 	apiGroup.Get("/system/status", gowok.Web.Handler.Handler(s.handleSystemStatus))
 	apiGroup.Post("/system/housekeeping", gowok.Web.Handler.Handler(s.handleRunHousekeeping), s.requirePolicy("system", policy.ActionUpdate))
 	apiGroup.Get("/audit/logs", gowok.Web.Handler.Handler(s.handleListAuditLogs), s.requirePolicy("audit", policy.ActionRead))
@@ -124,7 +125,7 @@ func (s *Server) RegisterRoutes(mux *ngamux.HttpServeMux) {
 	apiGroup.Post("/ce/submit_sarif", gowok.Web.Handler.Handler(s.handleCESubmitSARIF), s.requireAuth)
 	apiGroup.Get("/ce/task", gowok.Web.Handler.Handler(s.handleCETask), s.optionalAuth)
 	apiGroup.Get("/ce/activity", gowok.Web.Handler.Handler(s.handleCEActivity), s.optionalAuth)
-	apiGroup.Get("/ce/events", gowok.Web.Handler.SSE(s.handleCEEvents))
+	apiGroup.Get("/ce/events", gowok.Web.Handler.SSE(s.handleCEEvents), s.optionalAuth)
 
 	// Issues & Security Hotspots
 	apiGroup.Get("/issues/search", gowok.Web.Handler.Handler(s.handleSearchIssues), s.optionalAuth)
@@ -272,23 +273,25 @@ func (s *Server) resolveRequestUser(r *http.Request) *domain.User {
 		}
 	}
 
+	return s.resolveUserFromToken(r.Context(), rawToken)
+}
+
+func (s *Server) resolveUserFromToken(ctx context.Context, rawToken string) *domain.User {
 	if rawToken == "" {
 		return nil
 	}
-
 	if strings.HasPrefix(rawToken, "sqt_") {
-		u, err := s.store.AuthenticateAPIToken(r.Context(), auth.HashAPIToken(rawToken))
+		u, err := s.store.AuthenticateAPIToken(ctx, auth.HashAPIToken(rawToken))
 		if err == nil {
 			return u
 		}
 		return nil
 	}
-
 	claims, err := auth.VerifySession(s.authSecret, rawToken)
 	if err != nil {
 		return nil
 	}
-	u, err := s.store.GetUserByID(r.Context(), claims.UserID)
+	u, err := s.store.GetUserByID(ctx, claims.UserID)
 	if err != nil || !u.Active {
 		return nil
 	}

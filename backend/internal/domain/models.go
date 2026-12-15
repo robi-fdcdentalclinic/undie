@@ -216,19 +216,20 @@ type Analysis struct {
 }
 
 type CETask struct {
-	ID           string          `json:"id"`
-	ProjectID    string          `json:"projectId"`
-	ProjectKey   string          `json:"projectKey,omitempty"`
-	ProjectName  string          `json:"projectName,omitempty"`
-	BranchName   string          `json:"branchName"`
-	TaskType     string          `json:"taskType"`
-	Status       string          `json:"status"`
-	Payload      json.RawMessage `json:"-"`
-	AnalysisID   *string         `json:"analysisId,omitempty"`
-	ErrorMessage string          `json:"errorMessage,omitempty"`
-	SubmittedAt  time.Time       `json:"submittedAt"`
-	StartedAt    *time.Time      `json:"startedAt,omitempty"`
-	FinishedAt   *time.Time      `json:"finishedAt,omitempty"`
+	ID              string           `json:"id"`
+	ProjectID       string           `json:"projectId"`
+	ProjectKey      string           `json:"projectKey,omitempty"`
+	ProjectName     string           `json:"projectName,omitempty"`
+	BranchName      string           `json:"branchName"`
+	TaskType        string           `json:"taskType"`
+	Status          string           `json:"status"`
+	Payload         json.RawMessage  `json:"-"`
+	AnalysisID      *string          `json:"analysisId,omitempty"`
+	ErrorMessage    string           `json:"errorMessage,omitempty"`
+	ScanAttribution *ScanAttribution `json:"scanAttribution,omitempty"`
+	SubmittedAt     time.Time        `json:"submittedAt"`
+	StartedAt       *time.Time       `json:"startedAt,omitempty"`
+	FinishedAt      *time.Time       `json:"finishedAt,omitempty"`
 }
 
 type Component struct {
@@ -375,6 +376,7 @@ type Portfolio struct {
 	ID          string             `json:"id"`
 	Key         string             `json:"key"`
 	Name        string             `json:"name"`
+	Kind        string             `json:"kind,omitempty"`
 	Description string             `json:"description"`
 	Projects    []Project          `json:"projects"`
 	Metrics     map[string]float64 `json:"metrics"`

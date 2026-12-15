@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -201,5 +202,43 @@ func TestSAMLTestUTF8Decoding(t *testing.T) {
 	_ = srv.handleSAMLTest(web.NewCtx(badRec, badReq))
 	if badRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid UTF-8 SAMLResponse, got %d", badRec.Code)
+	}
+}
+
+func TestSAMLAuthnRequestAndResponseParsing(t *testing.T) {
+	reqB64, err := buildSAMLAuthnRequest("undie-sp", "https://undie.example.com/api/authentication/saml/acs")
+	if err != nil || reqB64 == "" {
+		t.Fatalf("buildSAMLAuthnRequest failed: %v", err)
+	}
+
+	validXML := `<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status><saml:Assertion><saml:Subject><saml:NameID>alice@example.com</saml:NameID></saml:Subject><saml:AttributeStatement><saml:Attribute Name="displayName"><saml:AttributeValue>Alice</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion></samlp:Response>`
+	profile, err := parseSAMLResponseProfile(base64.StdEncoding.EncodeToString([]byte(validXML)))
+	if err != nil {
+		t.Fatalf("parseSAMLResponseProfile failed: %v", err)
+	}
+	if profile["email"] != "alice@example.com" || profile["displayName"] != "Alice" {
+		t.Fatalf("unexpected SAML profile: %+v", profile)
+	}
+
+	failXML := `<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:AuthnFailed"/></samlp:Status></samlp:Response>`
+	if _, err := parseSAMLResponseProfile(base64.StdEncoding.EncodeToString([]byte(failXML))); err == nil {
+		t.Fatal("expected error for AuthnFailed SAMLResponse")
+	}
+}
+
+func TestOpenAPIOperationIDs(t *testing.T) {
+	mux := ngamux.NewHttpServeMux()
+	registerOpenAPIDocs(mux)
+	req := httptest.NewRequest(http.MethodGet, "/api/openapi.json", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /api/openapi.json, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, opID := range []string{"authSamlAcs", "groupsList", "issuesExport", "ceEvents", "portfoliosHistory"} {
+		if !strings.Contains(body, opID) {
+			t.Fatalf("expected operationId %q in OpenAPI spec", opID)
+		}
 	}
 }

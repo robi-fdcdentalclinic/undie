@@ -64,11 +64,14 @@ func (s *Server) handleProjectOverview(ctx *web.Ctx) error {
 		}
 	}
 
+	issueCounts, _ := s.store.GetBranchIssueCounts(ctx, branch.ID)
+
 	ctx.Res().JSON(map[string]any{
 		"project":        proj,
 		"branch":         branch,
 		"branches":       branches,
 		"measures":       measures,
+		"issueCounts":    issueCounts,
 		"latestAnalysis": latestAnalysis,
 		"analyses":       analyses,
 	})

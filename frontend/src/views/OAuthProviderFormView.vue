@@ -93,6 +93,28 @@ function applyPreset(preset: 'custom_oauth2' | 'github' | 'gitlab') {
   }
 }
 
+const samlTestInput = ref('')
+const samlTestOutput = ref('')
+const samlTesting = ref(false)
+
+async function runSamlTest() {
+  if (!samlTestInput.value.trim()) return
+  samlTesting.value = true
+  samlTestOutput.value = ''
+  try {
+    const res = await apiPost<{ valid: boolean; payload: string }>('/api/auth/saml/test', {
+      samlResponse: samlTestInput.value.trim(),
+    })
+    samlTestOutput.value = res.payload || 'Valid UTF-8 SAMLResponse'
+    notify('SAMLResponse decoded successfully')
+  } catch (e: any) {
+    samlTestOutput.value = `Error: ${e.message || 'Invalid SAMLResponse'}`
+    notify(e.message || 'SAML test failed', 'destructive')
+  } finally {
+    samlTesting.value = false
+  }
+}
+
 async function copyCallbackUrl() {
   await navigator.clipboard.writeText(callbackUrl.value)
   notify('Copied redirect URI to clipboard')
@@ -290,6 +312,25 @@ onMounted(() => loadExistingProvider())
             <Input v-model="form.groupsField" placeholder="Optional (e.g. groups)" class="mt-1.5 font-mono" />
           </div>
         </div>
+
+        <Card v-if="form.providerType === 'saml'" class="space-y-3 p-6">
+          <div>
+            <h2 class="text-sm font-semibold">SAML 2.0 Assertion Test Tool</h2>
+            <p class="text-xs text-muted-foreground">Paste a base64-encoded SAMLResponse to verify UTF-8 decoding before enabling SSO.</p>
+          </div>
+          <textarea
+            v-model="samlTestInput"
+            rows="3"
+            placeholder="Base64 SAMLResponse..."
+            class="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs"
+          />
+          <div class="flex items-center gap-3">
+            <Button type="button" variant="outline" size="sm" :disabled="samlTesting" @click="runSamlTest">
+              {{ samlTesting ? 'Testing...' : 'Test SAMLResponse' }}
+            </Button>
+          </div>
+          <pre v-if="samlTestOutput" class="max-h-40 overflow-auto rounded bg-muted p-3 font-mono text-xs">{{ samlTestOutput }}</pre>
+        </Card>
 
         <div class="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-4">
           <div class="flex flex-wrap items-center gap-6">

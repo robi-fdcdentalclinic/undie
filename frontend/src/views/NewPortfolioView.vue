@@ -8,9 +8,10 @@ import Card from '../components/ui/Card.vue'
 import Input from '../components/ui/Input.vue'
 import Textarea from '../components/ui/Textarea.vue'
 import Button from '../components/ui/Button.vue'
+import Select from '../components/ui/Select.vue'
 
 const router = useRouter()
-const form = ref({ key: '', name: '', description: '' })
+const form = ref({ key: '', name: '', kind: 'portfolio', description: '' })
 const saving = ref(false)
 const err = ref('')
 
@@ -39,7 +40,7 @@ async function submit() {
   >
     <Card class="p-6">
       <form class="space-y-4" @submit.prevent="submit">
-        <div class="grid gap-4 sm:grid-cols-2">
+        <div class="grid gap-4 sm:grid-cols-3">
           <div>
             <label class="text-xs font-medium">Portfolio Key</label>
             <Input v-model="form.key" required placeholder="e.g. core-platform" class="mt-1.5 font-mono" />
@@ -47,6 +48,13 @@ async function submit() {
           <div>
             <label class="text-xs font-medium">Portfolio Name</label>
             <Input v-model="form.name" required placeholder="Core Platform" class="mt-1.5" />
+          </div>
+          <div>
+            <label class="text-xs font-medium">Kind</label>
+            <Select v-model="form.kind" class="mt-1.5 w-full">
+              <option value="portfolio">Portfolio</option>
+              <option value="application">Application</option>
+            </Select>
           </div>
         </div>
         <div>

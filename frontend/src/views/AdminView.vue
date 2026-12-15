@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { TabsList, TabsRoot, TabsTrigger } from 'reka-ui'
 import { Plus } from 'lucide-vue-next'
-import { apiGet, apiPost } from '../api/client'
+import { apiGet, apiPost, getStoredToken } from '../api/client'
 import { authState } from '../stores/auth'
 import { notify } from '../stores/toast'
 import type { AuditLog, CETask, OAuthProvider, PermissionTemplate, SCMIntegration, User, UserGroup, UserToken, Webhook, WebhookDelivery } from '../types'
@@ -237,7 +237,9 @@ watch(() => authState.user, (user) => {
 })
 
 onMounted(() => {
-  es = new EventSource('/api/ce/events')
+  const token = getStoredToken()
+  const tok = token ? `?token=${encodeURIComponent(token)}` : ''
+  es = new EventSource(`/api/ce/events${tok}`)
   es.addEventListener('task_update', () => {
     if (subtab.value === 'tasks') loadTasks()
   })

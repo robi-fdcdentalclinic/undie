@@ -8,13 +8,17 @@ import (
 	"github.com/undie/undie/internal/domain"
 )
 
-func (s *Store) CreatePortfolio(ctx context.Context, key, name, description string) (*domain.Portfolio, error) {
+func (s *Store) CreatePortfolio(ctx context.Context, key, name, description string, kind ...string) (*domain.Portfolio, error) {
+	pfKind := "portfolio"
+	if len(kind) > 0 && kind[0] == "application" {
+		pfKind = "application"
+	}
 	var p domain.Portfolio
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO portfolios (key, name, description)
-		VALUES ($1, $2, $3)
-		RETURNING id::text, key, name, description, created_at, updated_at
-	`, key, name, description).Scan(&p.ID, &p.Key, &p.Name, &p.Description, &p.CreatedAt, &p.UpdatedAt)
+		INSERT INTO portfolios (key, name, description, kind)
+		VALUES ($1, $2, $3, $4)
+		RETURNING id::text, key, name, kind, description, created_at, updated_at
+	`, key, name, description, pfKind).Scan(&p.ID, &p.Key, &p.Name, &p.Kind, &p.Description, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -60,12 +64,17 @@ func (s *Store) RemoveProjectFromPortfolio(ctx context.Context, portfolioKey, pr
 	return mapErr(err)
 }
 
-func (s *Store) ListPortfolios(ctx context.Context, user *domain.User) ([]domain.Portfolio, error) {
+func (s *Store) ListPortfolios(ctx context.Context, user *domain.User, kind ...string) ([]domain.Portfolio, error) {
+	kindFilter := ""
+	if len(kind) > 0 {
+		kindFilter = kind[0]
+	}
 	rows, err := s.reader().Query(ctx, `
-		SELECT id::text, key, name, description, created_at, updated_at
+		SELECT id::text, key, name, kind, description, created_at, updated_at
 		FROM portfolios
+		WHERE ($1 = '' OR kind = $1)
 		ORDER BY name ASC
-	`)
+	`, kindFilter)
 	if err != nil {
 		return nil, fmt.Errorf("listing portfolios: %w", err)
 	}
@@ -74,7 +83,7 @@ func (s *Store) ListPortfolios(ctx context.Context, user *domain.User) ([]domain
 	list := make([]domain.Portfolio, 0)
 	for rows.Next() {
 		var pf domain.Portfolio
-		if err := rows.Scan(&pf.ID, &pf.Key, &pf.Name, &pf.Description, &pf.CreatedAt, &pf.UpdatedAt); err != nil {
+		if err := rows.Scan(&pf.ID, &pf.Key, &pf.Name, &pf.Kind, &pf.Description, &pf.CreatedAt, &pf.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scanning portfolio: %w", err)
 		}
 		pf.Projects = []domain.Project{}

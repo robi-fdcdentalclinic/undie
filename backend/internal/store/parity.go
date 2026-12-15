@@ -202,6 +202,81 @@ func (s *Store) ListArchOrgModels(ctx context.Context, projectKey, branch string
 	return out, rows.Err()
 }
 
+// BranchIssueCounts holds the latest per-status issue counts for a branch from issue_count_latest.
+type BranchIssueCounts struct {
+	Open      int `json:"open"`
+	Confirmed int `json:"confirmed"`
+	Reopened  int `json:"reopened"`
+	Deferred  int `json:"deferred"`
+	Resolved  int `json:"resolved"`
+	Closed    int `json:"closed"`
+}
+
+// GetBranchIssueCounts reads the precomputed counts from issue_count_latest, falling back to live counts if absent.
+func (s *Store) GetBranchIssueCounts(ctx context.Context, branchID string) (*BranchIssueCounts, error) {
+	var c BranchIssueCounts
+	err := s.reader().QueryRow(ctx, `
+		SELECT open_count, confirmed_count, reopened_count, deferred_count, resolved_count, closed_count
+		FROM issue_count_latest
+		WHERE branch_id = $1::uuid
+	`, branchID).Scan(&c.Open, &c.Confirmed, &c.Reopened, &c.Deferred, &c.Resolved, &c.Closed)
+	if err == nil {
+		return &c, nil
+	}
+	err = s.reader().QueryRow(ctx, `
+		SELECT
+			COUNT(*) FILTER (WHERE status = 'OPEN'),
+			COUNT(*) FILTER (WHERE status = 'CONFIRMED'),
+			COUNT(*) FILTER (WHERE status = 'REOPENED'),
+			COUNT(*) FILTER (WHERE status = 'DEFERRED'),
+			COUNT(*) FILTER (WHERE status = 'RESOLVED'),
+			COUNT(*) FILTER (WHERE status = 'CLOSED')
+		FROM issues
+		WHERE branch_id = $1::uuid
+	`, branchID).Scan(&c.Open, &c.Confirmed, &c.Reopened, &c.Deferred, &c.Resolved, &c.Closed)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &c, nil
+}
+
+// CanBrowsePortfolio verifies the portfolio exists and is visible to user (public projects or explicit browse access).
+func (s *Store) CanBrowsePortfolio(ctx context.Context, portfolioKey string, user *domain.User) error {
+	var pfID string
+	if err := s.reader().QueryRow(ctx, `SELECT id::text FROM portfolios WHERE key = $1`, portfolioKey).Scan(&pfID); err != nil {
+		return mapErr(err)
+	}
+	if user != nil && user.Role == "admin" {
+		return nil
+	}
+	var totalProjects, visibleProjects int
+	uid := ""
+	if user != nil {
+		uid = user.ID
+	}
+	err := s.reader().QueryRow(ctx, `
+		SELECT
+			COUNT(*),
+			COUNT(*) FILTER (
+				WHERE p.visibility = 'public'
+				   OR ($2 <> '' AND EXISTS (
+				       SELECT 1 FROM project_permissions pp
+				       WHERE pp.project_id = p.id AND pp.user_id = $2::uuid
+				   ))
+			)
+		FROM portfolio_projects pf
+		JOIN projects p ON p.id = pf.project_id
+		WHERE pf.portfolio_id = $1::uuid
+	`, pfID, uid).Scan(&totalProjects, &visibleProjects)
+	if err != nil {
+		return mapErr(err)
+	}
+	if totalProjects > 0 && visibleProjects == 0 {
+		return domain.ErrForbidden
+	}
+	return nil
+}
+
 func (s *Store) GetPortfolioHistory(ctx context.Context, portfolioKey string) ([]domain.PortfolioHistoryPoint, error) {
 	rows, err := s.reader().Query(ctx, `
 		SELECT h.id::text, h.portfolio_id::text, h.recorded_at, h.open_count, h.resolved_count, h.deferred_count, h.blocker_count, h.critical_count

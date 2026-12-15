@@ -9,12 +9,13 @@ import (
 	"github.com/undie/undie/internal/domain"
 )
 
-func (s *Store) ListGroups(ctx context.Context) ([]domain.UserGroup, error) {
-	rows, err := s.pool.Query(ctx, `
+func (s *Store) ListGroups(ctx context.Context, query string) ([]domain.UserGroup, error) {
+	rows, err := s.reader().Query(ctx, `
 		SELECT id::text, name, description, created_at
 		FROM user_groups
+		WHERE ($1 = '' OR name ILIKE '%' || $1 || '%' ESCAPE '\' OR description ILIKE '%' || $1 || '%' ESCAPE '\')
 		ORDER BY name ASC
-	`)
+	`, escapeLike(query))
 	if err != nil {
 		return nil, fmt.Errorf("listing groups: %w", err)
 	}

@@ -3,13 +3,14 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { TabsList, TabsRoot, TabsTrigger } from 'reka-ui'
 import { Copy, Upload, X } from 'lucide-vue-next'
-import { apiGet, apiPost, downloadWithAuth } from '../api/client'
+import { apiGet, apiPost, downloadWithAuth, getStoredToken } from '../api/client'
 import { authState } from '../stores/auth'
 import { notify } from '../stores/toast'
 import { useDebouncedWatch } from '../composables/useDebouncedWatch'
 import { useIssueKeyNav } from '../composables/useIssueKeyNav'
 import type {
   Analysis,
+  ArchOrgModel,
   BranchComparison,
   CBOMReport,
   CETask,
@@ -28,8 +29,9 @@ import type {
   QualityGate,
   QualityProfile,
   ResolutionHistory,
-  Rule,
   SCAAlert,
+  SCATTRPoint,
+  Rule,
 } from '../types'
 import QualityGateBadge from '../components/QualityGateBadge.vue'
 import RatingBadge from '../components/RatingBadge.vue'
@@ -119,6 +121,8 @@ const resolutionHistory = ref<ResolutionHistory | null>(null)
 const cweTop25 = ref<CWETop25Report | null>(null)
 const scaAlerts = ref<SCAAlert[]>([])
 const cbomReports = ref<CBOMReport[]>([])
+const scaTtrHistory = ref<SCATTRPoint[]>([])
+const archModels = ref<ArchOrgModel[]>([])
 
 let eventSource: EventSource | null = null
 
@@ -537,7 +541,9 @@ async function assignQualityGate(gateId: string) {
 
 function connectSSE() {
   if (eventSource) eventSource.close()
-  eventSource = new EventSource(`/api/ce/events?project=${encodeURIComponent(projectKey.value)}`)
+  const token = getStoredToken()
+  const tok = token ? `&token=${encodeURIComponent(token)}` : ''
+  eventSource = new EventSource(`/api/ce/events?project=${encodeURIComponent(projectKey.value)}${tok}`)
   eventSource.addEventListener('connected', () => {
     sseConnected.value = true
   })
@@ -558,16 +564,20 @@ async function loadCompliance() {
   if (selectedBranch.value) q.set('branch', selectedBranch.value)
   const rq = new URLSearchParams(q)
   rq.set('windowDays', String(complianceWindowDays.value))
-  const [resHist, cweRes, scaRes, cbomRes] = await Promise.all([
+  const [resHist, cweRes, scaRes, cbomRes, ttrRes, archRes] = await Promise.all([
     apiGet<{ resolutionHistory: ResolutionHistory }>(`/api/issues/resolution_history?${rq.toString()}`),
     apiGet<{ report: CWETop25Report }>(`/api/reports/cwe_top25?${q.toString()}`),
     apiGet<{ alerts: SCAAlert[] }>(`/api/sca/alerts?${q.toString()}`),
     apiGet<{ reports: CBOMReport[] }>(`/api/cbom/reports?${q.toString()}`),
+    apiGet<{ history: SCATTRPoint[] }>(`/api/sca/ttr_history?${rq.toString()}`),
+    apiGet<{ models: ArchOrgModel[] }>(`/api/architecture/models?${q.toString()}`),
   ])
   resolutionHistory.value = resHist.resolutionHistory
   cweTop25.value = cweRes.report
   scaAlerts.value = scaRes.alerts
   cbomReports.value = cbomRes.reports
+  scaTtrHistory.value = ttrRes.history || []
+  archModels.value = archRes.models || []
 }
 
 async function downloadCWETop25PDF() {
@@ -1239,6 +1249,28 @@ onBeforeUnmount(() => {
             </li>
           </ul>
         </Card>
+
+        <Card class="p-4">
+          <h3 class="mb-2 text-sm font-semibold">SCA Time-To-Resolution ({{ scaTtrHistory.length }})</h3>
+          <div v-if="scaTtrHistory.length === 0" class="text-xs text-muted-foreground">No SCA resolution history recorded yet.</div>
+          <ul v-else class="space-y-2 text-xs">
+            <li v-for="pt in scaTtrHistory.slice(0, 5)" :key="pt.id" class="flex items-center justify-between rounded border border-border p-2">
+              <span>{{ new Date(pt.recordedAt).toLocaleDateString() }} ({{ pt.windowDays }}d)</span>
+              <span class="font-mono">{{ pt.avgTtrHours.toFixed(1) }}h avg · {{ pt.recentResolvedCount }} recent</span>
+            </li>
+          </ul>
+        </Card>
+
+        <Card class="p-4">
+          <h3 class="mb-2 text-sm font-semibold">Architecture Organization Models ({{ archModels.length }})</h3>
+          <div v-if="archModels.length === 0" class="text-xs text-muted-foreground">No architecture models submitted yet.</div>
+          <ul v-else class="space-y-2 text-xs">
+            <li v-for="m in archModels.slice(0, 5)" :key="m.id" class="flex items-center justify-between rounded border border-border p-2">
+              <span class="font-semibold">v{{ m.modelVersion }}</span>
+              <span class="text-muted-foreground">{{ m.moduleCount }} modules · {{ m.dependencyCount }} deps · {{ m.cycleCount }} cycles</span>
+            </li>
+          </ul>
+        </Card>
       </div>
     </div>
 
@@ -1254,6 +1286,7 @@ onBeforeUnmount(() => {
               <th class="px-4 py-2.5 font-medium">Task ID</th>
               <th class="px-4 py-2.5 font-medium">Branch</th>
               <th class="px-4 py-2.5 font-medium">Status</th>
+              <th class="px-4 py-2.5 font-medium">Attribution</th>
               <th class="px-4 py-2.5 font-medium">Submitted</th>
               <th class="px-4 py-2.5 font-medium">Finished</th>
               <th class="px-4 py-2.5 font-medium">Error</th>
@@ -1264,6 +1297,7 @@ onBeforeUnmount(() => {
               <td class="px-4 py-2.5 font-mono">{{ t.id.slice(0, 8) }}</td>
               <td class="px-4 py-2.5">{{ t.branchName }}</td>
               <td class="px-4 py-2.5 font-semibold">{{ t.status }}</td>
+              <td class="px-4 py-2.5 text-muted-foreground">{{ t.scanAttribution?.agent || t.scanAttribution?.hunterId || t.scanAttribution?.trigger || '—' }}</td>
               <td class="px-4 py-2.5 text-muted-foreground">{{ new Date(t.submittedAt).toLocaleString() }}</td>
               <td class="px-4 py-2.5 text-muted-foreground">{{ t.finishedAt ? new Date(t.finishedAt).toLocaleString() : '—' }}</td>
               <td class="px-4 py-2.5 text-destructive">{{ t.errorMessage || '' }}</td>

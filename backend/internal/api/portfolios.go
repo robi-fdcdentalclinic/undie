@@ -2,12 +2,14 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gowok/gowok/web"
 )
 
 func (s *Server) handleListPortfolios(ctx *web.Ctx) error {
-	items, err := s.store.ListPortfolios(ctx, currentUser(ctx))
+	kind := strings.TrimSpace(ctx.Req().Query("kind"))
+	items, err := s.store.ListPortfolios(ctx, currentUser(ctx), kind)
 	if err != nil {
 		return writeDomainErr(ctx, err)
 	}
@@ -19,6 +21,7 @@ func (s *Server) handleCreatePortfolio(ctx *web.Ctx) error {
 	var req struct {
 		Key         string `json:"key" mod:"trim" validate:"required"`
 		Name        string `json:"name" mod:"trim"`
+		Kind        string `json:"kind" mod:"trim"`
 		Description string `json:"description" mod:"trim"`
 	}
 	if !validateJSON(ctx, &req) {
@@ -28,7 +31,7 @@ func (s *Server) handleCreatePortfolio(ctx *web.Ctx) error {
 	if name == "" {
 		name = req.Key
 	}
-	pf, err := s.store.CreatePortfolio(ctx, req.Key, name, req.Description)
+	pf, err := s.store.CreatePortfolio(ctx, req.Key, name, req.Description, req.Kind)
 	if err != nil {
 		return writeDomainErr(ctx, err)
 	}

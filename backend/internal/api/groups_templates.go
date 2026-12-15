@@ -8,7 +8,7 @@ import (
 )
 
 func (s *Server) handleListGroups(ctx *web.Ctx) error {
-	groups, err := s.store.ListGroups(ctx)
+	groups, err := s.store.ListGroups(ctx, strings.TrimSpace(ctx.Req().Query("q")))
 	if err != nil {
 		return writeDomainErr(ctx, err)
 	}

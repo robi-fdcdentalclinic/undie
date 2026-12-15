@@ -5,7 +5,7 @@ import { Download, Plus } from 'lucide-vue-next'
 import { apiGet, apiPost } from '../api/client'
 import { authState } from '../stores/auth'
 import { notify } from '../stores/toast'
-import type { Portfolio, Project } from '../types'
+import type { Portfolio, PortfolioHistoryPoint, Project } from '../types'
 import QualityGateBadge from '../components/QualityGateBadge.vue'
 import RatingBadge from '../components/RatingBadge.vue'
 import Button from '../components/ui/Button.vue'
@@ -17,6 +17,7 @@ const router = useRouter()
 const portfolios = ref<Portfolio[]>([])
 const allProjects = ref<Project[]>([])
 const addProjMap = ref<Record<string, string>>({})
+const historyMap = ref<Record<string, PortfolioHistoryPoint[]>>({})
 
 async function load() {
   const [pfRes, prRes] = await Promise.all([
@@ -25,6 +26,17 @@ async function load() {
   ])
   portfolios.value = pfRes.portfolios || []
   allProjects.value = prRes.projects || []
+  const histEntries = await Promise.all(
+    portfolios.value.map(async (pf) => {
+      try {
+        const res = await apiGet<{ history: PortfolioHistoryPoint[] }>(`/api/portfolios/history?portfolio=${encodeURIComponent(pf.key)}`)
+        return [pf.key, res.history || []] as const
+      } catch {
+        return [pf.key, []] as const
+      }
+    }),
+  )
+  historyMap.value = Object.fromEntries(histEntries)
 }
 
 async function addProject(portfolioKey: string) {
@@ -96,6 +108,7 @@ onMounted(load)
           <div class="flex items-center gap-2.5">
             <h2 class="text-lg font-bold">{{ pf.name }}</h2>
             <QualityGateBadge :status="pf.status" />
+            <Badge v-if="pf.kind === 'application'" variant="outline" class="text-[11px]">Application</Badge>
             <Badge variant="secondary" class="font-mono font-normal">{{ pf.key }}</Badge>
           </div>
           <p v-if="pf.description" class="mt-1 text-xs text-muted-foreground">{{ pf.description }}</p>
@@ -144,6 +157,15 @@ onMounted(load)
         <div>
           <div class="text-sm font-semibold">{{ (pf.metrics.coverage ?? 0).toFixed(1) }}%</div>
           <div class="text-[11px] text-muted-foreground">Weighted Coverage</div>
+        </div>
+      </div>
+
+      <div v-if="(historyMap[pf.key] || []).length > 0" class="rounded border border-border bg-muted/20 p-3 text-xs">
+        <div class="mb-1.5 font-semibold text-muted-foreground">Issue-Count History Rollup ({{ historyMap[pf.key].length }} snapshots)</div>
+        <div class="flex flex-wrap gap-3">
+          <span v-for="pt in historyMap[pf.key].slice(-4)" :key="pt.id" class="rounded bg-background px-2 py-1 font-mono">
+            {{ new Date(pt.recordedAt).toLocaleDateString() }}: {{ pt.openCount }} open · {{ pt.resolvedCount }} resolved · {{ pt.deferredCount }} deferred
+          </span>
         </div>
       </div>
 

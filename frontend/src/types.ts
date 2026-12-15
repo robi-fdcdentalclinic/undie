@@ -153,6 +153,7 @@ export interface Portfolio {
   id: string
   key: string
   name: string
+  kind?: 'portfolio' | 'application'
   description: string
   projects: Project[]
   metrics: Record<string, number>
@@ -341,6 +342,14 @@ export interface ProfileRule {
   rule?: Rule
 }
 
+export interface ScanAttribution {
+  agent?: string
+  agentId?: string
+  hunterId?: string
+  trigger?: string
+  repository?: string
+}
+
 export interface CETask {
   id: string
   projectId: string
@@ -351,6 +360,7 @@ export interface CETask {
   status: 'PENDING' | 'IN_PROGRESS' | 'SUCCESS' | 'FAILED' | 'CANCELED'
   analysisId?: string
   errorMessage?: string
+  scanAttribution?: ScanAttribution
   submittedAt: string
   startedAt?: string
   finishedAt?: string
@@ -447,4 +457,22 @@ export interface PortfolioHistoryPoint {
   deferredCount: number
   blockerCount: number
   criticalCount: number
+}
+
+export interface SCATTRPoint {
+  id: string
+  recordedAt: string
+  windowDays: number
+  avgTtrHours: number
+  recentResolvedCount: number
+  recentAvgTtrHours: number
+}
+
+export interface ArchOrgModel {
+  id: string
+  modelVersion: string
+  moduleCount: number
+  dependencyCount: number
+  cycleCount: number
+  createdAt: string
 }

@@ -1,10 +1,14 @@
 package api
 
 import (
+	"bytes"
+	"compress/flate"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
@@ -198,6 +202,19 @@ func (s *Server) handleOAuthStart(ctx *web.Ctx) error {
 	if err != nil {
 		return writeDomainErr(ctx, err)
 	}
+	if prov.ProviderType == "saml" {
+		acsURL := strings.Replace(redirectURI, "/api/authentication/oauth/callback", "/api/authentication/saml/acs", 1)
+		samlReq, err := buildSAMLAuthnRequest(prov.ClientID, acsURL)
+		if err != nil {
+			return writeDomainErr(ctx, err)
+		}
+		q := u.Query()
+		q.Set("SAMLRequest", samlReq)
+		q.Set("RelayState", stateToken)
+		u.RawQuery = q.Encode()
+		http.Redirect(ctx.Res().ToHttp(), r, u.String(), http.StatusFound)
+		return nil
+	}
 	q := u.Query()
 	q.Set("response_type", "code")
 	q.Set("client_id", prov.ClientID)
@@ -217,7 +234,6 @@ func (s *Server) handleOAuthStart(ctx *web.Ctx) error {
 }
 
 func (s *Server) handleOAuthCallback(ctx *web.Ctx) error {
-	r := ctx.Req().ToHttp()
 	if errMsg := strings.TrimSpace(ctx.Req().Query("error")); errMsg != "" {
 		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": errMsg})
 		return nil
@@ -253,10 +269,56 @@ func (s *Server) handleOAuthCallback(ctx *web.Ctx) error {
 		return nil
 	}
 
+	return s.completeExternalLogin(ctx, prov, profile, "oauth.login")
+}
+
+// handleSAMLACS processes SAML 2.0 HTTP-POST Assertion Consumer Service callbacks.
+func (s *Server) handleSAMLACS(ctx *web.Ctx) error {
+	r := ctx.Req().ToHttp()
+	if err := r.ParseForm(); err != nil {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "invalid SAML form payload"})
+		return nil
+	}
+	rawResp := strings.TrimSpace(r.FormValue("SAMLResponse"))
+	relayState := strings.TrimSpace(r.FormValue("RelayState"))
+	providerName := strings.TrimSpace(ctx.Req().Query("provider"))
+	if rawResp == "" {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "SAMLResponse is required"})
+		return nil
+	}
+	if relayState != "" {
+		claims, err := auth.VerifySession(s.authSecret, relayState)
+		if err != nil {
+			ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "invalid or expired SAML RelayState"})
+			return nil
+		}
+		if providerName == "" {
+			providerName = claims.UserID
+		}
+	}
+	if providerName == "" {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "provider or RelayState is required"})
+		return nil
+	}
+	prov, err := s.store.GetOAuthProviderWithSecret(ctx, providerName)
+	if err != nil || !prov.Enabled || prov.ProviderType != "saml" {
+		ctx.Res().Status(http.StatusNotFound).JSON(map[string]any{"error": "saml provider unavailable"})
+		return nil
+	}
+	profile, err := parseSAMLResponseProfile(rawResp)
+	if err != nil {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": err.Error()})
+		return nil
+	}
+	return s.completeExternalLogin(ctx, prov, profile, "saml.login")
+}
+
+func (s *Server) completeExternalLogin(ctx *web.Ctx, prov *domain.OAuthProvider, profile map[string]any, auditAction string) error {
+	r := ctx.Req().ToHttp()
 	subject := extractClaimString(profile, "sub", "id")
 	loginName := extractClaimString(profile, prov.LoginField, "preferred_username", "login", "username", "email", "sub", "id")
 	if loginName == "" {
-		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "oauth userinfo did not return a login identifier"})
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "external provider did not return a login identifier"})
 		return nil
 	}
 	fullName := extractClaimString(profile, prov.NameField, "name", "display_name")
@@ -289,7 +351,7 @@ func (s *Server) handleOAuthCallback(ctx *web.Ctx) error {
 	if err != nil {
 		return writeDomainErr(ctx, err)
 	}
-	s.store.RecordAudit(ctx, u.Login, "oauth.login", "oauth_provider", prov.Name, nil)
+	s.store.RecordAudit(ctx, u.Login, auditAction, "oauth_provider", prov.Name, nil)
 
 	// Return JSON when requested by API tests/clients, otherwise redirect to the SPA with fragment token.
 	if strings.Contains(r.Header.Get("Accept"), "application/json") || ctx.Req().Query("mode") == "json" {
@@ -298,6 +360,100 @@ func (s *Server) handleOAuthCallback(ctx *web.Ctx) error {
 	}
 	http.Redirect(ctx.Res().ToHttp(), r, "/#oauth_token="+url.QueryEscape(sessionToken), http.StatusFound)
 	return nil
+}
+
+func buildSAMLAuthnRequest(issuer, acsURL string) (string, error) {
+	if issuer == "" {
+		issuer = "undie"
+	}
+	idBuf := make([]byte, 16)
+	_, _ = rand.Read(idBuf)
+	reqID := "_" + hex.EncodeToString(idBuf)
+	issueInstant := time.Now().UTC().Format(time.RFC3339)
+	xmlStr := fmt.Sprintf(
+		`<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="%s" Version="2.0" IssueInstant="%s" AssertionConsumerServiceURL="%s" ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST"><saml:Issuer>%s</saml:Issuer></samlp:AuthnRequest>`,
+		reqID, issueInstant, acsURL, issuer,
+	)
+	var buf bytes.Buffer
+	fw, err := flate.NewWriter(&buf, flate.DefaultCompression)
+	if err != nil {
+		return "", err
+	}
+	if _, err := fw.Write([]byte(xmlStr)); err != nil {
+		return "", err
+	}
+	if err := fw.Close(); err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(buf.Bytes()), nil
+}
+
+type samlResponseDoc struct {
+	Status struct {
+		StatusCode struct {
+			Value string `xml:"Value,attr"`
+		} `xml:"StatusCode"`
+	} `xml:"Status"`
+	Assertion struct {
+		Subject struct {
+			NameID string `xml:"NameID"`
+		} `xml:"Subject"`
+		Conditions struct {
+			NotBefore    string `xml:"NotBefore,attr"`
+			NotOnOrAfter string `xml:"NotOnOrAfter,attr"`
+		} `xml:"Conditions"`
+		AttributeStatement struct {
+			Attributes []struct {
+				Name   string   `xml:"Name,attr"`
+				Values []string `xml:"AttributeValue"`
+			} `xml:"Attribute"`
+		} `xml:"AttributeStatement"`
+	} `xml:"Assertion"`
+}
+
+func parseSAMLResponseProfile(rawBase64 string) (map[string]any, error) {
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(rawBase64))
+	if err != nil {
+		return nil, fmt.Errorf("invalid base64 SAMLResponse")
+	}
+	var doc samlResponseDoc
+	if err := xml.Unmarshal(decoded, &doc); err != nil {
+		return nil, fmt.Errorf("invalid SAMLResponse XML: %w", err)
+	}
+	if code := strings.TrimSpace(doc.Status.StatusCode.Value); code != "" && !strings.HasSuffix(code, ":Success") {
+		return nil, fmt.Errorf("saml authentication failed with status %s", code)
+	}
+	now := time.Now().UTC()
+	if nb := strings.TrimSpace(doc.Assertion.Conditions.NotBefore); nb != "" {
+		if t, err := time.Parse(time.RFC3339, nb); err == nil && now.Add(5*time.Minute).Before(t) {
+			return nil, fmt.Errorf("saml assertion not yet valid")
+		}
+	}
+	if noa := strings.TrimSpace(doc.Assertion.Conditions.NotOnOrAfter); noa != "" {
+		if t, err := time.Parse(time.RFC3339, noa); err == nil && now.Add(-5*time.Minute).After(t) {
+			return nil, fmt.Errorf("saml assertion expired")
+		}
+	}
+	profile := map[string]any{}
+	if nameID := strings.TrimSpace(doc.Assertion.Subject.NameID); nameID != "" {
+		profile["sub"] = nameID
+		profile["email"] = nameID
+	}
+	for _, attr := range doc.Assertion.AttributeStatement.Attributes {
+		if len(attr.Values) == 0 {
+			continue
+		}
+		if len(attr.Values) == 1 {
+			profile[attr.Name] = strings.TrimSpace(attr.Values[0])
+		} else {
+			vals := make([]any, 0, len(attr.Values))
+			for _, v := range attr.Values {
+				vals = append(vals, strings.TrimSpace(v))
+			}
+			profile[attr.Name] = vals
+		}
+	}
+	return profile, nil
 }
 
 func exchangeOAuthCode(prov *domain.OAuthProvider, code, redirectURI, verifier string) (string, error) {

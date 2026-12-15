@@ -123,6 +123,9 @@ func (s *Server) handlePortfolioHistory(ctx *web.Ctx) error {
 		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "portfolio is required"})
 		return nil
 	}
+	if err := s.store.CanBrowsePortfolio(ctx, key, currentUser(ctx)); err != nil {
+		return writeDomainErr(ctx, err)
+	}
 	points, err := s.store.GetPortfolioHistory(ctx, key)
 	if err != nil {
 		return writeDomainErr(ctx, err)

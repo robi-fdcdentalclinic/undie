@@ -9,24 +9,30 @@ import (
 	"github.com/undie/undie/internal/domain"
 )
 
-func (s *Store) EnqueueCETask(ctx context.Context, projectID, branchName, taskType string, payload json.RawMessage) (*domain.CETask, error) {
+func (s *Store) EnqueueCETask(ctx context.Context, projectID, branchName, taskType string, payload json.RawMessage, scanAttribution ...json.RawMessage) (*domain.CETask, error) {
 	if branchName == "" {
 		branchName = "main"
 	}
 	if taskType == "" {
 		taskType = "REPORT"
 	}
+	attr := json.RawMessage(`{}`)
+	if len(scanAttribution) > 0 && len(scanAttribution[0]) > 0 {
+		attr = scanAttribution[0]
+	}
 	var t domain.CETask
+	var rawAttr []byte
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO ce_tasks (project_id, branch_name, task_type, status, payload)
-		VALUES ($1::uuid, $2, $3, 'PENDING', $4)
-		RETURNING id::text, project_id::text, branch_name, task_type, status, payload, analysis_id::text, error_message, submitted_at, started_at, finished_at
-	`, projectID, branchName, taskType, payload).Scan(
-		&t.ID, &t.ProjectID, &t.BranchName, &t.TaskType, &t.Status, &t.Payload, &t.AnalysisID, &t.ErrorMessage, &t.SubmittedAt, &t.StartedAt, &t.FinishedAt,
+		INSERT INTO ce_tasks (project_id, branch_name, task_type, status, payload, scan_attribution)
+		VALUES ($1::uuid, $2, $3, 'PENDING', $4, $5::jsonb)
+		RETURNING id::text, project_id::text, branch_name, task_type, status, payload, analysis_id::text, error_message, scan_attribution, submitted_at, started_at, finished_at
+	`, projectID, branchName, taskType, payload, string(attr)).Scan(
+		&t.ID, &t.ProjectID, &t.BranchName, &t.TaskType, &t.Status, &t.Payload, &t.AnalysisID, &t.ErrorMessage, &rawAttr, &t.SubmittedAt, &t.StartedAt, &t.FinishedAt,
 	)
 	if err != nil {
 		return nil, mapErr(err)
 	}
+	t.ScanAttribution = parseScanAttribution(rawAttr)
 	return &t, nil
 }
 
@@ -73,19 +79,21 @@ func (s *Store) MarkCETaskFailed(ctx context.Context, taskID, errMsg string) err
 
 func (s *Store) GetCETask(ctx context.Context, id string) (*domain.CETask, error) {
 	var t domain.CETask
-	err := s.pool.QueryRow(ctx, `
+	var rawAttr []byte
+	err := s.reader().QueryRow(ctx, `
 		SELECT c.id::text, c.project_id::text, p.key, p.name, c.branch_name, c.task_type, c.status,
-		       c.analysis_id::text, c.error_message, c.submitted_at, c.started_at, c.finished_at
+		       c.analysis_id::text, c.error_message, c.scan_attribution, c.submitted_at, c.started_at, c.finished_at
 		FROM ce_tasks c
 		JOIN projects p ON p.id = c.project_id
 		WHERE c.id = $1::uuid
 	`, id).Scan(
 		&t.ID, &t.ProjectID, &t.ProjectKey, &t.ProjectName, &t.BranchName, &t.TaskType, &t.Status,
-		&t.AnalysisID, &t.ErrorMessage, &t.SubmittedAt, &t.StartedAt, &t.FinishedAt,
+		&t.AnalysisID, &t.ErrorMessage, &rawAttr, &t.SubmittedAt, &t.StartedAt, &t.FinishedAt,
 	)
 	if err != nil {
 		return nil, mapErr(err)
 	}
+	t.ScanAttribution = parseScanAttribution(rawAttr)
 	return &t, nil
 }
 
@@ -109,9 +117,9 @@ func (s *Store) RecoverStaleCETasks(ctx context.Context, staleAfter time.Duratio
 }
 
 func (s *Store) ListCEActivity(ctx context.Context, projectKey, status, viewerUserID string, viewerIsAdmin bool) ([]domain.CETask, error) {
-	rows, err := s.pool.Query(ctx, `
+	rows, err := s.reader().Query(ctx, `
 		SELECT c.id::text, c.project_id::text, p.key, p.name, c.branch_name, c.task_type, c.status,
-		       c.analysis_id::text, c.error_message, c.submitted_at, c.started_at, c.finished_at
+		       c.analysis_id::text, c.error_message, c.scan_attribution, c.submitted_at, c.started_at, c.finished_at
 		FROM ce_tasks c
 		JOIN projects p ON p.id = c.project_id
 		WHERE ($1 = '' OR p.key = $1)
@@ -139,16 +147,32 @@ func (s *Store) ListCEActivity(ctx context.Context, projectKey, status, viewerUs
 	list := make([]domain.CETask, 0)
 	for rows.Next() {
 		var t domain.CETask
+		var rawAttr []byte
 		if err := rows.Scan(
 			&t.ID, &t.ProjectID, &t.ProjectKey, &t.ProjectName, &t.BranchName, &t.TaskType, &t.Status,
-			&t.AnalysisID, &t.ErrorMessage, &t.SubmittedAt, &t.StartedAt, &t.FinishedAt,
+			&t.AnalysisID, &t.ErrorMessage, &rawAttr, &t.SubmittedAt, &t.StartedAt, &t.FinishedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scanning ce task: %w", err)
 		}
+		t.ScanAttribution = parseScanAttribution(rawAttr)
 		list = append(list, t)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterating ce tasks: %w", err)
 	}
 	return list, nil
+}
+
+func parseScanAttribution(raw []byte) *domain.ScanAttribution {
+	if len(raw) == 0 || string(raw) == "{}" {
+		return nil
+	}
+	var a domain.ScanAttribution
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil
+	}
+	if a.Agent == "" && a.AgentID == "" && a.HunterID == "" && a.Trigger == "" && a.Repository == "" {
+		return nil
+	}
+	return &a
 }
