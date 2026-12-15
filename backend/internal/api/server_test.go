@@ -1,13 +1,16 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gowok/gowok/web"
 	"github.com/ngamux/ngamux"
+	"github.com/undie/undie/internal/domain"
 )
 
 func TestSystemStatusOpenAPIValidationAndAuthMiddleware(t *testing.T) {
@@ -42,6 +45,9 @@ func TestSystemStatusOpenAPIValidationAndAuthMiddleware(t *testing.T) {
 	mux.ServeHTTP(oaRec, oaReq)
 	if oaRec.Code != http.StatusOK || !strings.Contains(oaRec.Body.String(), "Undie Code Quality API") {
 		t.Fatalf("expected valid OpenAPI spec on /api/openapi.json, got %d: %s", oaRec.Code, oaRec.Body.String())
+	}
+	if !strings.Contains(oaRec.Body.String(), `"operationId":"projectsSearch"`) {
+		t.Fatalf("expected stable operationId projectsSearch in OpenAPI spec, got %s", oaRec.Body.String())
 	}
 
 	docsReq := httptest.NewRequest(http.MethodGet, "/api/docs", nil)
@@ -85,5 +91,27 @@ func TestLoginRateLimiterBlocksAndResets(t *testing.T) {
 	now = now.Add(6 * time.Minute)
 	if _, ok := lim.check("203.0.113.10", "admin"); !ok {
 		t.Fatalf("expected expired window to unblock")
+	}
+}
+
+func TestCreateWebhookChecksPermissionBeforeURLValidation(t *testing.T) {
+	srv := NewServer(nil, nil, "test-secret")
+
+	// Non-admin user sending an invalid URL must get 403, not 400.
+	nonAdminReq := httptest.NewRequest(http.MethodPost, "/api/webhooks/create", strings.NewReader(`{"name":"hook","url":"not-a-url"}`))
+	nonAdminReq = nonAdminReq.WithContext(context.WithValue(nonAdminReq.Context(), userCtxKey, &domain.User{ID: "u1", Login: "dev", Role: "user"}))
+	nonAdminRec := httptest.NewRecorder()
+	_ = srv.handleCreateWebhook(web.NewCtx(nonAdminRec, nonAdminReq))
+	if nonAdminRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin before URL validation, got %d: %s", nonAdminRec.Code, nonAdminRec.Body.String())
+	}
+
+	// Admin user sending an invalid URL gets 400.
+	adminReq := httptest.NewRequest(http.MethodPost, "/api/webhooks/create", strings.NewReader(`{"name":"hook","url":"not-a-url"}`))
+	adminReq = adminReq.WithContext(context.WithValue(adminReq.Context(), userCtxKey, &domain.User{ID: "u2", Login: "admin", Role: "admin"}))
+	adminRec := httptest.NewRecorder()
+	_ = srv.handleCreateWebhook(web.NewCtx(adminRec, adminReq))
+	if adminRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for admin with invalid URL, got %d: %s", adminRec.Code, adminRec.Body.String())
 	}
 }

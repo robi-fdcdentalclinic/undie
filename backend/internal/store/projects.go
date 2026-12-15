@@ -158,6 +158,13 @@ func (s *Store) ListProjectsForUser(ctx context.Context, user *domain.User, quer
 		userID = user.ID
 	}
 
+	var qgStatuses []string
+	for _, part := range strings.Split(qgFilter, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			qgStatuses = append(qgStatuses, trimmed)
+		}
+	}
+
 	rows, err := s.pool.Query(ctx, `
 		SELECT p.id::text, p.key, p.name, p.description, p.visibility, p.default_branch,
 		       p.quality_gate_id::text, COALESCE(qg.name, dqg.name, 'Undie way'),
@@ -180,8 +187,8 @@ func (s *Store) ListProjectsForUser(ctx context.Context, user *domain.User, quer
 			LIMIT 1
 		) b ON TRUE
 		LEFT JOIN analyses a ON a.id = b.last_analysis_id
-		WHERE ($1 = '' OR p.key ILIKE '%' || $1 || '%' OR p.name ILIKE '%' || $1 || '%')
-		  AND ($2 = '' OR COALESCE(b.quality_gate_status, 'NONE') = $2)
+		WHERE ($1 = '' OR p.key ILIKE '%' || $1 || '%' ESCAPE '\' OR p.name ILIKE '%' || $1 || '%' ESCAPE '\')
+		  AND (COALESCE(array_length($2::text[], 1), 0) = 0 OR COALESCE(b.quality_gate_status, 'NONE') = ANY($2::text[]))
 		  AND (
 		    p.visibility = 'public'
 		    OR $3 = TRUE
@@ -198,7 +205,7 @@ func (s *Store) ListProjectsForUser(ctx context.Context, user *domain.User, quer
 		    ))
 		  )
 		ORDER BY COALESCE(a.created_at, p.updated_at) DESC
-	`, query, qgFilter, isAdmin, userID)
+	`, escapeLike(query), qgStatuses, isAdmin, userID)
 	if err != nil {
 		return nil, fmt.Errorf("listing projects: %w", err)
 	}
@@ -473,9 +480,9 @@ func (s *Store) GetComponentTree(ctx context.Context, projectKey, branchName, qu
 		       covered_lines, uncovered_lines, duplicated_lines, duplicated_blocks
 		FROM components
 		WHERE branch_id = $1::uuid
-		  AND ($2 = '' OR path ILIKE '%' || $2 || '%' OR name ILIKE '%' || $2 || '%')
+		  AND ($2 = '' OR path ILIKE '%' || $2 || '%' ESCAPE '\' OR name ILIKE '%' || $2 || '%' ESCAPE '\')
 		ORDER BY qualifier ASC, path ASC
-	`, b.ID, query)
+	`, b.ID, escapeLike(query))
 	if err != nil {
 		return nil, fmt.Errorf("listing components: %w", err)
 	}

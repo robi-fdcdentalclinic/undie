@@ -10,7 +10,8 @@ import (
 )
 
 func (s *Server) handleListProjects(ctx *web.Ctx) error {
-	projects, err := s.store.ListProjectsForUser(ctx, currentUser(ctx), ctx.Req().Query("q"), ctx.Req().Query("qualityGateStatus"))
+	qgFilter := strings.Join(ctx.Req().URL.Query()["qualityGateStatus"], ",")
+	projects, err := s.store.ListProjectsForUser(ctx, currentUser(ctx), ctx.Req().Query("q"), qgFilter)
 	if err != nil {
 		return writeDomainErr(ctx, err)
 	}

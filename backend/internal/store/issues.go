@@ -47,7 +47,7 @@ func (s *Store) SearchIssues(ctx context.Context, f IssueFilter) ([]domain.Issue
 		  AND ($6 = '' OR i.hotspot_status = $6)
 		  AND ($7 = '' OR i.rule_key = $7)
 		  AND ($8 = '' OR i.file_path = $8)
-		  AND ($9 = '' OR i.message ILIKE '%' || $9 || '%' OR i.file_path ILIKE '%' || $9 || '%' OR i.rule_key ILIKE '%' || $9 || '%')
+		  AND ($9 = '' OR i.message ILIKE '%' || $9 || '%' ESCAPE '\' OR i.file_path ILIKE '%' || $9 || '%' ESCAPE '\' OR i.rule_key ILIKE '%' || $9 || '%' ESCAPE '\')
 		  AND (
 		    NOT $10
 		    OR p.visibility = 'public'
@@ -61,7 +61,7 @@ func (s *Store) SearchIssues(ctx context.Context, f IssueFilter) ([]domain.Issue
 		      )
 		    ))
 		  )
-	`, f.ProjectKey, f.Branch, f.Types, f.Severities, f.Statuses, f.HotspotStatus, f.RuleKey, f.FilePath, f.Query, enforceVis, f.ViewerIsAdmin, f.ViewerUserID).Scan(&total)
+	`, f.ProjectKey, f.Branch, f.Types, f.Severities, f.Statuses, f.HotspotStatus, f.RuleKey, f.FilePath, escapeLike(f.Query), enforceVis, f.ViewerIsAdmin, f.ViewerUserID).Scan(&total)
 	if err != nil {
 		return nil, 0, fmt.Errorf("counting issues: %w", err)
 	}
@@ -86,7 +86,7 @@ func (s *Store) SearchIssues(ctx context.Context, f IssueFilter) ([]domain.Issue
 		  AND ($6 = '' OR i.hotspot_status = $6)
 		  AND ($7 = '' OR i.rule_key = $7)
 		  AND ($8 = '' OR i.file_path = $8)
-		  AND ($9 = '' OR i.message ILIKE '%' || $9 || '%' OR i.file_path ILIKE '%' || $9 || '%' OR i.rule_key ILIKE '%' || $9 || '%')
+		  AND ($9 = '' OR i.message ILIKE '%' || $9 || '%' ESCAPE '\' OR i.file_path ILIKE '%' || $9 || '%' ESCAPE '\' OR i.rule_key ILIKE '%' || $9 || '%' ESCAPE '\')
 		  AND (
 		    NOT $10
 		    OR p.visibility = 'public'
@@ -110,7 +110,7 @@ func (s *Store) SearchIssues(ctx context.Context, f IssueFilter) ([]domain.Issue
 		  END,
 		  i.created_at DESC
 		LIMIT $13 OFFSET $14
-	`, f.ProjectKey, f.Branch, f.Types, f.Severities, f.Statuses, f.HotspotStatus, f.RuleKey, f.FilePath, f.Query, enforceVis, f.ViewerIsAdmin, f.ViewerUserID, f.Limit, f.Offset)
+	`, f.ProjectKey, f.Branch, f.Types, f.Severities, f.Statuses, f.HotspotStatus, f.RuleKey, f.FilePath, escapeLike(f.Query), enforceVis, f.ViewerIsAdmin, f.ViewerUserID, f.Limit, f.Offset)
 	if err != nil {
 		return nil, 0, fmt.Errorf("searching issues: %w", err)
 	}
@@ -158,7 +158,7 @@ func (s *Store) SearchIssueFacets(ctx context.Context, f IssueFilter) (domain.Is
 		WHERE ($1 = '' OR p.key = $1)
 		  AND (($2 = '' AND b.is_main = TRUE) OR b.name = $2)
 		  AND i.issue_type <> 'SECURITY_HOTSPOT'
-		  AND ($3 = '' OR i.message ILIKE '%' || $3 || '%' OR i.file_path ILIKE '%' || $3 || '%' OR i.rule_key ILIKE '%' || $3 || '%')
+		  AND ($3 = '' OR i.message ILIKE '%' || $3 || '%' ESCAPE '\' OR i.file_path ILIKE '%' || $3 || '%' ESCAPE '\' OR i.rule_key ILIKE '%' || $3 || '%' ESCAPE '\')
 		  AND (
 		    NOT $4
 		    OR p.visibility = 'public'
@@ -173,7 +173,7 @@ func (s *Store) SearchIssueFacets(ctx context.Context, f IssueFilter) (domain.Is
 		    ))
 		  )
 		GROUP BY i.issue_type, i.severity, i.status
-	`, f.ProjectKey, f.Branch, f.Query, enforceVis, f.ViewerIsAdmin, f.ViewerUserID)
+	`, f.ProjectKey, f.Branch, escapeLike(f.Query), enforceVis, f.ViewerIsAdmin, f.ViewerUserID)
 	if err != nil {
 		return facets, fmt.Errorf("loading issue facets: %w", err)
 	}

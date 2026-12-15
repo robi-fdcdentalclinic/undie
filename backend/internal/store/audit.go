@@ -32,10 +32,10 @@ func (s *Store) ListAuditLogs(ctx context.Context, actionFilter string, limit in
 	rows, err := s.pool.Query(ctx, `
 		SELECT id::text, actor_login, action, target_type, target_id, details, created_at
 		FROM audit_logs
-		WHERE ($1 = '' OR action ILIKE '%' || $1 || '%' OR actor_login ILIKE '%' || $1 || '%')
+		WHERE ($1 = '' OR action ILIKE '%' || $1 || '%' ESCAPE '\' OR actor_login ILIKE '%' || $1 || '%' ESCAPE '\')
 		ORDER BY created_at DESC
 		LIMIT $2
-	`, actionFilter, limit)
+	`, escapeLike(actionFilter), limit)
 	if err != nil {
 		return nil, fmt.Errorf("listing audit logs: %w", err)
 	}

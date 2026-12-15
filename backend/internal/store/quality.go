@@ -256,13 +256,13 @@ func (s *Store) SearchRules(ctx context.Context, query, language, issueType, sev
 		       why_issue, how_to_fix, noncompliant_example, compliant_example, cwe_ids, owasp_categories,
 		       language, tags, remediation_minutes, created_at
 		FROM rules
-		WHERE ($1 = '' OR key ILIKE '%' || $1 || '%' OR name ILIKE '%' || $1 || '%' OR description ILIKE '%' || $1 || '%')
+		WHERE ($1 = '' OR key ILIKE '%' || $1 || '%' ESCAPE '\' OR name ILIKE '%' || $1 || '%' ESCAPE '\' OR description ILIKE '%' || $1 || '%' ESCAPE '\')
 		  AND ($2 = '' OR language = $2)
 		  AND ($3 = '' OR issue_type = $3)
 		  AND ($4 = '' OR severity = $4)
 		ORDER BY key ASC
 		LIMIT 500
-	`, query, language, issueType, severity)
+	`, escapeLike(query), language, issueType, severity)
 	if err != nil {
 		return nil, fmt.Errorf("searching rules: %w", err)
 	}

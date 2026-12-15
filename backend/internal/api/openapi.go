@@ -48,8 +48,9 @@ func registerOpenAPIDocs(mux *ngamux.HttpServeMux) {
 	ruleRef := docs.AddDefinition(domain.Rule{})
 	taskRef := docs.AddDefinition(domain.CETask{})
 
-	addOp := func(method, path, tag, summary string, ref *spec.Ref) {
+	addOp := func(operationID, method, path, tag, summary string, ref *spec.Ref) {
 		docs.Add(summary, func(op *spec.Operation) {
+			op.WithID(operationID)
 			op.WithTags(tag)
 			resp := spec.NewResponse().WithDescription("OK")
 			if ref != nil {
@@ -59,22 +60,22 @@ func registerOpenAPIDocs(mux *ngamux.HttpServeMux) {
 		})(docRoute{method: method, path: path})
 	}
 
-	addOp(http.MethodPost, "/authentication/login", "Auth & OAuth2", "Sign in with username/password", nil)
-	addOp(http.MethodGet, "/authentication/validate", "Auth & OAuth2", "Validate current bearer token", nil)
-	addOp(http.MethodGet, "/authentication/oauth/providers", "Auth & OAuth2", "List enabled SSO providers", nil)
-	addOp(http.MethodGet, "/projects/search", "Projects", "Search projects with quality gate metrics", &projRef)
-	addOp(http.MethodGet, "/projects/overview", "Projects", "Get project branch overview and measures", &projRef)
-	addOp(http.MethodPost, "/projects/create", "Projects", "Create a new project", &projRef)
-	addOp(http.MethodPost, "/ce/submit_sarif", "Compute Engine", "Submit SARIF 2.1.0 report for async analysis", &taskRef)
-	addOp(http.MethodPost, "/ce/submit", "Compute Engine", "Submit native JSON scanner report for async analysis", &taskRef)
-	addOp(http.MethodGet, "/ce/activity", "Compute Engine", "List recent Compute Engine tasks", &taskRef)
-	addOp(http.MethodGet, "/issues/search", "Issues & Hotspots", "Search issues with facets", &issueRef)
-	addOp(http.MethodPost, "/issues/do_transition", "Issues & Hotspots", "Transition an issue status", &issueRef)
-	addOp(http.MethodGet, "/qualitygates/list", "Quality", "List quality gates and conditions", &gateRef)
-	addOp(http.MethodGet, "/rules/search", "Quality", "Search coding rules and Clean Code metadata", &ruleRef)
-	addOp(http.MethodGet, "/portfolios/list", "Administration", "List executive portfolios", nil)
-	addOp(http.MethodGet, "/webhooks/list", "Administration", "List configured webhooks", nil)
-	addOp(http.MethodGet, "/audit/logs", "Administration", "List security audit logs", nil)
+	addOp("authLogin", http.MethodPost, "/authentication/login", "Auth & OAuth2", "Sign in with username/password", nil)
+	addOp("authValidate", http.MethodGet, "/authentication/validate", "Auth & OAuth2", "Validate current bearer token", nil)
+	addOp("authListOAuthProviders", http.MethodGet, "/authentication/oauth/providers", "Auth & OAuth2", "List enabled SSO providers", nil)
+	addOp("projectsSearch", http.MethodGet, "/projects/search", "Projects", "Search projects with quality gate metrics", &projRef)
+	addOp("projectsOverview", http.MethodGet, "/projects/overview", "Projects", "Get project branch overview and measures", &projRef)
+	addOp("projectsCreate", http.MethodPost, "/projects/create", "Projects", "Create a new project", &projRef)
+	addOp("ceSubmitSarif", http.MethodPost, "/ce/submit_sarif", "Compute Engine", "Submit SARIF 2.1.0 report for async analysis", &taskRef)
+	addOp("ceSubmit", http.MethodPost, "/ce/submit", "Compute Engine", "Submit native JSON scanner report for async analysis", &taskRef)
+	addOp("ceActivity", http.MethodGet, "/ce/activity", "Compute Engine", "List recent Compute Engine tasks", &taskRef)
+	addOp("issuesSearch", http.MethodGet, "/issues/search", "Issues & Hotspots", "Search issues with facets", &issueRef)
+	addOp("issuesTransition", http.MethodPost, "/issues/do_transition", "Issues & Hotspots", "Transition an issue status", &issueRef)
+	addOp("qualityGatesList", http.MethodGet, "/qualitygates/list", "Quality", "List quality gates and conditions", &gateRef)
+	addOp("rulesSearch", http.MethodGet, "/rules/search", "Quality", "Search coding rules and Clean Code metadata", &ruleRef)
+	addOp("portfoliosList", http.MethodGet, "/portfolios/list", "Administration", "List executive portfolios", nil)
+	addOp("webhooksList", http.MethodGet, "/webhooks/list", "Administration", "List configured webhooks", nil)
+	addOp("auditLogsList", http.MethodGet, "/audit/logs", "Administration", "List security audit logs", nil)
 
 	mux.Get("/openapi.json", docs.ServeHTTP)
 	mux.Get("/api/openapi.json", docs.ServeHTTP)

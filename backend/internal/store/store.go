@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -25,6 +26,14 @@ func New(pool *pgxpool.Pool, secretKey ...string) *Store {
 
 func (s *Store) Pool() *pgxpool.Pool {
 	return s.pool
+}
+
+// escapeLike escapes PostgreSQL LIKE/ILIKE wildcards (%, _, \) so user input matches literally.
+func escapeLike(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `%`, `\%`)
+	s = strings.ReplaceAll(s, `_`, `\_`)
+	return s
 }
 
 func mapErr(err error) error {

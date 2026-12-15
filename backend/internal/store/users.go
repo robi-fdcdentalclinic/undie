@@ -60,9 +60,9 @@ func (s *Store) ListUsers(ctx context.Context, query string) ([]domain.User, err
 	rows, err := s.pool.Query(ctx, `
 		SELECT id::text, login, name, email, role, auth_provider, active, created_at
 		FROM users
-		WHERE ($1 = '' OR login ILIKE '%' || $1 || '%' OR name ILIKE '%' || $1 || '%')
+		WHERE ($1 = '' OR login ILIKE '%' || $1 || '%' ESCAPE '\' OR name ILIKE '%' || $1 || '%' ESCAPE '\')
 		ORDER BY created_at ASC
-	`, query)
+	`, escapeLike(query))
 	if err != nil {
 		return nil, fmt.Errorf("listing users: %w", err)
 	}

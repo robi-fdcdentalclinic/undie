@@ -1,7 +1,9 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/gowok/gowok/web"
@@ -32,12 +34,34 @@ func (s *Server) handleListWebhooks(ctx *web.Ctx) error {
 
 func (s *Server) handleCreateWebhook(ctx *web.Ctx) error {
 	var req struct {
-		Project string `json:"project" mod:"trim"`
-		Name    string `json:"name" mod:"trim" validate:"required"`
-		URL     string `json:"url" mod:"trim" validate:"required,url"`
+		Project string `json:"project"`
+		Name    string `json:"name"`
+		URL     string `json:"url"`
 		Secret  string `json:"secret"`
 	}
-	if !validateJSON(ctx, &req) {
+	if err := json.NewDecoder(ctx.Req().ToHttp().Body).Decode(&req); err != nil {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "invalid JSON request body"})
+		return nil
+	}
+	req.Project = strings.TrimSpace(req.Project)
+	req.Name = strings.TrimSpace(req.Name)
+	req.URL = strings.TrimSpace(req.URL)
+
+	// Check authorization before validating webhook fields/URLs so unauthorized callers cannot probe URL validation.
+	if req.Project != "" {
+		if !s.checkProjectAccess(ctx, req.Project, "admin") {
+			return nil
+		}
+	} else if u := currentUser(ctx); u == nil || u.Role != "admin" {
+		ctx.Res().Status(http.StatusForbidden).JSON(map[string]any{"error": "admin privilege required"})
+		return nil
+	}
+	if req.Name == "" || req.URL == "" {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "name and url are required"})
+		return nil
+	}
+	if u, err := url.ParseRequestURI(req.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "url must be a valid http or https URL"})
 		return nil
 	}
 	var projectID *string
