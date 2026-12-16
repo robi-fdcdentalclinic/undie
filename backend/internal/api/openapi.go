@@ -158,6 +158,10 @@ func registerOpenAPIDocs(mux *ngamux.HttpServeMux) {
 	addOp("cbomReportsList", http.MethodGet, "/cbom/reports", "SCA", "List CycloneDX CBOM/SBOM reports", nil)
 	addOp("architectureModelsList", http.MethodGet, "/architecture/models", "Architecture", "List architecture organization models", nil)
 	addOp("cweTop25Report", http.MethodGet, "/reports/cwe_top25", "Compliance", "Get CWE Top 25 (2025) report (JSON or PDF)", nil)
+	addOp("vexReport", http.MethodGet, "/reports/vex", "Compliance", "Get CycloneDX 1.7 VEX vulnerability exploitability report", nil)
+	addOp("mcpRegister", http.MethodPost, "/mcp/register", "MCP", "Dynamic OAuth client registration for MCP clients", nil)
+	addOp("mcpToken", http.MethodPost, "/mcp/token", "MCP", "Issue Bearer token for MCP clients", nil)
+	addOp("mcpRpc", http.MethodPost, "/mcp", "MCP", "MCP JSON-RPC 2.0 endpoint", nil)
 
 	addOp("portfoliosList", http.MethodGet, "/portfolios/list", "Portfolios & Applications", "List executive portfolios and applications", nil)
 	addOp("portfoliosHistory", http.MethodGet, "/portfolios/history", "Portfolios & Applications", "Get rolled-up portfolio issue-count history", nil)

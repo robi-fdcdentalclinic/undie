@@ -68,6 +68,7 @@ func (s *Server) RegisterRoutes(mux *ngamux.HttpServeMux) {
 	mux.Get("/metrics", gowok.Web.Handler.Handler(s.handlePrometheusMetrics))
 	mux.Get("/.well-known/oauth-protected-resource", gowok.Web.Handler.Handler(s.handleMCPProtectedResourceMetadata))
 	mux.Get("/.well-known/oauth-protected-resource/{path}", gowok.Web.Handler.Handler(s.handleMCPProtectedResourceNotFound))
+	mux.Get("/.well-known/oauth-authorization-server", gowok.Web.Handler.Handler(s.handleMCPAuthServerMetadata))
 	registerOpenAPIDocs(mux)
 
 	apiGroup := mux.Group("/api")
@@ -200,6 +201,10 @@ func (s *Server) RegisterRoutes(mux *ngamux.HttpServeMux) {
 	apiGroup.Get("/cbom/reports", gowok.Web.Handler.Handler(s.handleListCBOMReports), s.optionalAuth)
 	apiGroup.Get("/architecture/models", gowok.Web.Handler.Handler(s.handleListArchOrgModels), s.optionalAuth)
 	apiGroup.Get("/reports/cwe_top25", gowok.Web.Handler.Handler(s.handleCWETop25Report), s.optionalAuth)
+	apiGroup.Get("/reports/vex", gowok.Web.Handler.Handler(s.handleVEXReport), s.optionalAuth)
+	apiGroup.Post("/mcp/register", gowok.Web.Handler.Handler(s.handleMCPClientRegister))
+	apiGroup.Post("/mcp/token", gowok.Web.Handler.Handler(s.handleMCPToken), s.requireAuth)
+	apiGroup.Post("/mcp", gowok.Web.Handler.Handler(s.handleMCPRPC), s.optionalAuth)
 	apiGroup.Post("/portfolios/create", gowok.Web.Handler.Handler(s.handleCreatePortfolio), s.requirePolicy("portfolios", policy.ActionCreate))
 	apiGroup.Post("/portfolios/delete", gowok.Web.Handler.Handler(s.handleDeletePortfolio), s.requirePolicy("portfolios", policy.ActionDelete))
 	apiGroup.Post("/portfolios/add_project", gowok.Web.Handler.Handler(s.handlePortfolioAddProject), s.requirePolicy("portfolios", policy.ActionUpdate))

@@ -162,6 +162,29 @@ func (s *Server) handleCWETop25Report(ctx *web.Ctx) error {
 	return nil
 }
 
+// handleVEXReport generates a CycloneDX 1.7 VEX JSON document from the project's SCA alerts.
+func (s *Server) handleVEXReport(ctx *web.Ctx) error {
+	project := strings.TrimSpace(ctx.Req().Query("project"))
+	branch := strings.TrimSpace(ctx.Req().Query("branch"))
+	if project == "" {
+		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "project is required"})
+		return nil
+	}
+	if !s.checkProjectAccess(ctx, project, "browse") {
+		return nil
+	}
+	alerts, err := s.store.ListSCAAlerts(ctx, project, branch, "")
+	if err != nil {
+		return writeDomainErr(ctx, err)
+	}
+	doc := report.BuildCycloneDXVEX(project, branch, alerts)
+	if strings.EqualFold(strings.TrimSpace(ctx.Req().Query("download")), "true") {
+		ctx.Res().Header("Content-Disposition", `attachment; filename="vex-`+project+`.cdx.json"`)
+	}
+	ctx.Res().JSON(doc)
+	return nil
+}
+
 // handleMCPProtectedResourceMetadata serves RFC 9728 OAuth Protected Resource Metadata at the host root.
 func (s *Server) handleMCPProtectedResourceMetadata(ctx *web.Ctx) error {
 	r := ctx.Req().ToHttp()

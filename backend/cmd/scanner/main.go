@@ -249,6 +249,7 @@ func main() {
 		allIssues = append(allIssues, extra...)
 	}
 
+	allIssues = append(allIssues, report.AnalyzeBuiltinRules(files)...)
 	allIssues = filterExcludedIssues(allIssues, excludePatterns)
 
 	archModel := report.AnalyzeArchitecture(files)

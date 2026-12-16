@@ -3,16 +3,25 @@ package api
 import (
 	"bytes"
 	"compress/flate"
+	"crypto"
+	"crypto/ecdsa"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/sha512"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"encoding/xml"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -305,6 +314,17 @@ func (s *Server) handleSAMLACS(ctx *web.Ctx) error {
 		ctx.Res().Status(http.StatusNotFound).JSON(map[string]any{"error": "saml provider unavailable"})
 		return nil
 	}
+	if strings.TrimSpace(prov.ClientSecret) != "" {
+		decodedXML, err := base64.StdEncoding.DecodeString(strings.TrimSpace(rawResp))
+		if err != nil {
+			ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": "invalid base64 SAMLResponse"})
+			return nil
+		}
+		if err := verifySAMLResponseSignature(decodedXML, prov.ClientSecret); err != nil {
+			ctx.Res().Status(http.StatusUnauthorized).JSON(map[string]any{"error": "saml signature verification failed: " + err.Error()})
+			return nil
+		}
+	}
 	profile, err := parseSAMLResponseProfile(rawResp)
 	if err != nil {
 		ctx.Res().Status(http.StatusBadRequest).JSON(map[string]any{"error": err.Error()})
@@ -454,6 +474,127 @@ func parseSAMLResponseProfile(rawBase64 string) (map[string]any, error) {
 		}
 	}
 	return profile, nil
+}
+
+type xmlDSig struct {
+	SignedInfo struct {
+		SignatureMethod struct {
+			Algorithm string `xml:"Algorithm,attr"`
+		} `xml:"SignatureMethod"`
+		Reference struct {
+			URI          string `xml:"URI,attr"`
+			DigestMethod struct {
+				Algorithm string `xml:"Algorithm,attr"`
+			} `xml:"DigestMethod"`
+			DigestValue string `xml:"DigestValue"`
+		} `xml:"Reference"`
+	} `xml:"SignedInfo"`
+	SignatureValue string `xml:"SignatureValue"`
+	KeyInfo        struct {
+		X509Data struct {
+			X509Certificate string `xml:"X509Certificate"`
+		} `xml:"X509Data"`
+	} `xml:"KeyInfo"`
+}
+
+var (
+	reSignedInfoBlock = regexp.MustCompile(`(?s)<(?:[a-zA-Z0-9_-]+:)?SignedInfo\b[^>]*>.*?</(?:[a-zA-Z0-9_-]+:)?SignedInfo>`)
+	reSignatureBlock  = regexp.MustCompile(`(?s)<(?:[a-zA-Z0-9_-]+:)?Signature\b[^>]*>.*?</(?:[a-zA-Z0-9_-]+:)?Signature>`)
+)
+
+func parseX509CertPEMOrB64(raw string) (*x509.Certificate, error) {
+	trimmed := strings.TrimSpace(raw)
+	if block, _ := pem.Decode([]byte(trimmed)); block != nil {
+		return x509.ParseCertificate(block.Bytes)
+	}
+	der, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(strings.ReplaceAll(trimmed, "\r", ""), "\n", ""))
+	if err != nil {
+		return nil, fmt.Errorf("invalid IdP certificate encoding")
+	}
+	return x509.ParseCertificate(der)
+}
+
+func hashAlgFromURI(uri string) (crypto.Hash, func() hash.Hash, error) {
+	switch {
+	case strings.HasSuffix(uri, "sha256"), strings.HasSuffix(uri, "rsa-sha256"), strings.HasSuffix(uri, "ecdsa-sha256"):
+		return crypto.SHA256, sha256.New, nil
+	case strings.HasSuffix(uri, "sha512"), strings.HasSuffix(uri, "rsa-sha512"), strings.HasSuffix(uri, "ecdsa-sha512"):
+		return crypto.SHA512, sha512.New, nil
+	case strings.HasSuffix(uri, "sha1"), strings.HasSuffix(uri, "rsa-sha1"):
+		return crypto.SHA1, sha1.New, nil
+	default:
+		return 0, nil, fmt.Errorf("unsupported signature/digest algorithm: %s", uri)
+	}
+}
+
+// verifySAMLResponseSignature verifies the XMLDSig signature on a decoded SAMLResponse against the IdP X.509 certificate.
+func verifySAMLResponseSignature(xmlBytes []byte, idpCertPEM string) error {
+	cert, err := parseX509CertPEMOrB64(idpCertPEM)
+	if err != nil {
+		return fmt.Errorf("invalid configured IdP certificate: %w", err)
+	}
+	sigRaw := reSignatureBlock.Find(xmlBytes)
+	if len(sigRaw) == 0 {
+		return fmt.Errorf("missing XML Signature element")
+	}
+	var sig xmlDSig
+	if err := xml.Unmarshal(sigRaw, &sig); err != nil {
+		return fmt.Errorf("malformed XML Signature: %w", err)
+	}
+	if embedded := strings.TrimSpace(sig.KeyInfo.X509Data.X509Certificate); embedded != "" {
+		embeddedCert, err := parseX509CertPEMOrB64(embedded)
+		if err != nil || !bytes.Equal(embeddedCert.Raw, cert.Raw) {
+			return fmt.Errorf("embedded X509Certificate does not match configured IdP certificate")
+		}
+	}
+	signedInfoRaw := reSignedInfoBlock.Find(sigRaw)
+	if len(signedInfoRaw) == 0 {
+		return fmt.Errorf("missing SignedInfo element")
+	}
+	sigValB64 := strings.Map(func(r rune) rune {
+		if r == ' ' || r == '\n' || r == '\r' || r == '\t' {
+			return -1
+		}
+		return r
+	}, sig.SignatureValue)
+	sigBytes, err := base64.StdEncoding.DecodeString(sigValB64)
+	if err != nil {
+		return fmt.Errorf("invalid base64 SignatureValue")
+	}
+	hashAlg, newHash, err := hashAlgFromURI(sig.SignedInfo.SignatureMethod.Algorithm)
+	if err != nil {
+		return err
+	}
+	h := newHash()
+	h.Write(signedInfoRaw)
+	digest := h.Sum(nil)
+
+	switch pub := cert.PublicKey.(type) {
+	case *rsa.PublicKey:
+		if err := rsa.VerifyPKCS1v15(pub, hashAlg, digest, sigBytes); err != nil {
+			return fmt.Errorf("RSA signature mismatch")
+		}
+	case *ecdsa.PublicKey:
+		if !ecdsa.VerifyASN1(pub, digest, sigBytes) {
+			return fmt.Errorf("ECDSA signature mismatch")
+		}
+	default:
+		return fmt.Errorf("unsupported IdP public key type %T", cert.PublicKey)
+	}
+
+	if dv := strings.TrimSpace(sig.SignedInfo.Reference.DigestValue); dv != "" && sig.SignedInfo.Reference.DigestMethod.Algorithm != "" {
+		_, refHash, err := hashAlgFromURI(sig.SignedInfo.Reference.DigestMethod.Algorithm)
+		if err != nil {
+			return err
+		}
+		canonicalDoc := reSignatureBlock.ReplaceAll(xmlBytes, nil)
+		rh := refHash()
+		rh.Write(canonicalDoc)
+		if base64.StdEncoding.EncodeToString(rh.Sum(nil)) != dv {
+			return fmt.Errorf("XML Reference DigestValue mismatch")
+		}
+	}
+	return nil
 }
 
 func exchangeOAuthCode(prov *domain.OAuthProvider, code, redirectURI, verifier string) (string, error) {

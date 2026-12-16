@@ -51,3 +51,27 @@ func TestGenerateCBOMExtractsDepsAndCrypto(t *testing.T) {
 		t.Fatalf("expected 1 crypto asset, got %d", parsed.CryptoAssetCount)
 	}
 }
+
+func TestAnalyzeBuiltinRulesAndVEX(t *testing.T) {
+	files := []domain.ReportFile{
+		{Path: "Dockerfile", Content: "FROM alpine:latest\n"},
+		{Path: "main.tf", Content: "cidr_blocks = [\"0.0.0.0/0\"]\n"},
+		{Path: "app.py", Content: "data = yaml.load(raw)\n"},
+		{Path: "App.swift", Content: "let x = try! parse()\n"},
+	}
+	issues := AnalyzeBuiltinRules(files)
+	if len(issues) != 4 {
+		t.Fatalf("expected 4 builtin rule findings, got %d: %+v", len(issues), issues)
+	}
+
+	vex := BuildCycloneDXVEX("demo-proj", "main", []domain.SCAAlert{
+		{PackageName: "lodash", PackageVersion: "4.17.20", CVEID: "CVE-2021-23337", Status: "OPEN"},
+		{PackageName: "openssl", PackageVersion: "1.1.1", CVEID: "CVE-2022-0778", Status: "DISMISSED"},
+	})
+	if vex.SpecVersion != "1.7" || len(vex.Vulnerabilities) != 2 {
+		t.Fatalf("unexpected VEX doc: %+v", vex)
+	}
+	if vex.Vulnerabilities[0].Analysis.State != "exploitable" || vex.Vulnerabilities[1].Analysis.State != "not_affected" {
+		t.Fatalf("unexpected VEX states: %+v", vex.Vulnerabilities)
+	}
+}

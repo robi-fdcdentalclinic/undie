@@ -224,3 +224,11 @@ When running in GitHub Actions, `undie-scanner` automatically:
 - Infers `-project`, `-branch`, `-revision`, `-pr`, and `-pr-target` from GitHub environment variables.
 - Writes `quality_gate_status`, `task_id`, and `project_url` to `$GITHUB_OUTPUT`.
 - Appends a Markdown Quality Gate breakdown to `$GITHUB_STEP_SUMMARY` and emits workflow annotations (`::warning` / `::error`) on findings and failed gate conditions (disable with `-annotations=false` or `fail-on-gate: 'false'`).
+
+---
+
+## MCP Server, VEX & Translations
+
+- **MCP Server**: `POST /api/mcp` exposes JSON-RPC 2.0 tools (`list_projects`, `search_issues`, `get_quality_gate_status`, `get_cwe_top25`) backed by RFC 9728 / RFC 8414 OAuth metadata (`/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`), `/api/mcp/register`, and `/api/mcp/token`.
+- **CycloneDX 1.7 VEX**: `GET /api/reports/vex?project=<key>&branch=<branch>` exports a CycloneDX 1.7 VEX document from SCA alerts.
+- **UI Translations**: Locale dictionaries live in [`frontend/src/i18n/index.ts`](frontend/src/i18n/index.ts). To add or update a language, add a `Locale` key and translate the message keys in `messages`, then run `pnpm test` in `frontend/`.

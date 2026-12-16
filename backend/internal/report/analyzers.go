@@ -332,3 +332,72 @@ func parseRequirementsComponents(path string) []cdxComponent {
 	}
 	return out
 }
+
+type builtinRule struct {
+	id         string
+	severity   string
+	issueType  string
+	message    string
+	extensions []string // empty means any file
+	pattern    *regexp.Regexp
+}
+
+var builtinRules = []builtinRule{
+	// Secrets & Security (armor / security)
+	{id: "undie-sec:hardcoded-aws-key", severity: "BLOCKER", issueType: "VULNERABILITY", message: "Hardcoded AWS access key ID detected", pattern: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)},
+	{id: "undie-sec:private-key", severity: "BLOCKER", issueType: "VULNERABILITY", message: "Embedded private key material detected", pattern: regexp.MustCompile(`-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----`)},
+	{id: "undie-sec:weak-hash", severity: "MAJOR", issueType: "VULNERABILITY", message: "Weak cryptographic hash (MD5/SHA-1) used; prefer SHA-256 or stronger", extensions: []string{".go", ".py", ".js", ".ts", ".java", ".cs", ".swift"}, pattern: regexp.MustCompile(`\b(?:md5\.New|hashlib\.(?:md5|sha1)|crypto\.createHash\(['"](?:md5|sha1)['"]\)|MD5\.Create|CC_MD5)\b`)},
+	// IaC (Dockerfile, Terraform, Kubernetes)
+	{id: "undie-iac:docker-latest", severity: "MINOR", issueType: "CODE_SMELL", message: "Pin Docker base image tag instead of using :latest", extensions: []string{"Dockerfile", ".dockerfile"}, pattern: regexp.MustCompile(`(?m)^FROM\s+\S+:latest\b`)},
+	{id: "undie-iac:k8s-privileged", severity: "CRITICAL", issueType: "VULNERABILITY", message: "Privileged container securityContext enabled", extensions: []string{".yml", ".yaml"}, pattern: regexp.MustCompile(`privileged:\s*true\b`)},
+	{id: "undie-iac:tf-open-cidr", severity: "CRITICAL", issueType: "VULNERABILITY", message: "Unrestricted 0.0.0.0/0 CIDR ingress/egress rule", extensions: []string{".tf"}, pattern: regexp.MustCompile(`"0\.0\.0\.0/0"`)},
+	// Language-specific (Go, Python, JS/TS, Swift, .NET, COBOL)
+	{id: "undie-py:unsafe-yaml", severity: "CRITICAL", issueType: "VULNERABILITY", message: "Unsafe yaml.load() without SafeLoader", extensions: []string{".py"}, pattern: regexp.MustCompile(`\byaml\.load\s*\([^)]*\)`)},
+	{id: "undie-js:eval", severity: "CRITICAL", issueType: "VULNERABILITY", message: "Avoid dynamic eval() execution", extensions: []string{".js", ".ts", ".vue"}, pattern: regexp.MustCompile(`\beval\s*\(`)},
+	{id: "undie-swift:force-try", severity: "MAJOR", issueType: "BUG", message: "Avoid force-try (try!) which crashes on error", extensions: []string{".swift"}, pattern: regexp.MustCompile(`\btry!\s+`)},
+	{id: "undie-dotnet:insecure-cert", severity: "BLOCKER", issueType: "VULNERABILITY", message: "TLS certificate validation bypassed", extensions: []string{".cs"}, pattern: regexp.MustCompile(`ServerCertificateValidationCallback\s*=\s*[^;]*=>\s*true`)},
+	{id: "undie-cobol:goto", severity: "MINOR", issueType: "CODE_SMELL", message: "Avoid unstructured GO TO control flow in COBOL", extensions: []string{".cbl", ".cob", ".cobol"}, pattern: regexp.MustCompile(`(?i)\bGO\s+TO\b`)},
+}
+
+func matchesExtension(path string, exts []string) bool {
+	if len(exts) == 0 {
+		return true
+	}
+	base := filepath.Base(path)
+	ext := strings.ToLower(filepath.Ext(path))
+	for _, want := range exts {
+		if strings.EqualFold(base, want) || strings.EqualFold(ext, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// AnalyzeBuiltinRules runs lightweight built-in security, IaC, and multi-language pattern checks over scanned files.
+func AnalyzeBuiltinRules(files []domain.ReportFile) []domain.ReportIssue {
+	var out []domain.ReportIssue
+	for _, f := range files {
+		if f.Content == "" {
+			continue
+		}
+		lines := strings.Split(f.Content, "\n")
+		for _, rule := range builtinRules {
+			if !matchesExtension(f.Path, rule.extensions) {
+				continue
+			}
+			for i, line := range lines {
+				if rule.pattern.MatchString(line) {
+					out = append(out, domain.ReportIssue{
+						RuleKey:  rule.id,
+						Severity: rule.severity,
+						Type:     rule.issueType,
+						Message:  rule.message,
+						FilePath: f.Path,
+						Line:     i + 1,
+					})
+				}
+			}
+		}
+	}
+	return out
+}
